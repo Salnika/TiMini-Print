@@ -34,6 +34,8 @@ def collect_dependency_warnings() -> List[str]:
     except OSError:
         requirements = []
     warnings: List[str] = []
+    if not _has_module("_tkinter"):
+        warnings.append("Missing _tkinter. GUI mode (running without CLI arguments) will not work.")
     for requirement in requirements:
         if requirement == "pillow":
             if not _has_module("PIL"):

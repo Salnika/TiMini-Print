@@ -1,4 +1,5 @@
 # TiMini Print Bluetooth Printer Tool
+[![CI](https://github.com/Dejniel/TiMini-Print/actions/workflows/ci.yml/badge.svg)](https://github.com/Dejniel/TiMini-Print/actions/workflows/ci.yml)
 
 Alternative desktop software for Chinese Bluetooth thermal printers that use proprietary protocols (not ESC/POS), as a replacement for apps like “Tiny Print”, “Fun Print”, or “iBleem”.
 It supports almost all mini printers! Check the huge list of [supported Bluetooth printer models](#supported-printer-models), or report missing ones.
@@ -32,6 +33,9 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 - Print via a serial port (skip Bluetooth connection):
   python3 timiniprint.py --serial /dev/rfcomm0 --model A200 /path/to/file.pdf
 
+- Print via serial with explicit transport tuning:
+  python3 timiniprint.py --serial /dev/rfcomm0 --model A200 --baud 115200 --chunk-size 256 --interval-ms 2 /path/to/file.pdf
+
 - Print raw text without creating a file:
   python3 timiniprint.py --text "Hello from CLI"
 
@@ -41,11 +45,38 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 - Scan for supported printers:
   python3 timiniprint.py --scan
 
+- Print with debug diagnostics:
+  python3 timiniprint.py --debug --serial /dev/rfcomm0 --model A200 --text "Hello from CLI"
+
 ### Notes
 - Any CLI option/argument disables the GUI (no arguments = GUI mode)
 - If `--bluetooth` is omitted, the first supported printer found is used
 - For `--serial`, you must pass `--model` (see `--list-models`)
 - For Bluetooth printing, you can pass `--model` to override auto-detection
+- `--baud`, `--chunk-size`, and `--interval-ms` are serial-only options
+- Paper-saving defaults are enabled: PDF page gap defaults to `0` mm and end-of-job feed padding defaults to `0` (use `--feed-padding` to add trailing margin if needed)
+- `--debug` prints model, transport/path, transfer settings, and payload size to stderr
+- If a model has ambiguous case-insensitive duplicates (example: `X6H`/`X6h`), use exact-case model values from `--list-models`.
+
+## Tooling
+- Regenerate model data from a decompiled `PrintModelUtils.java` source:
+  python3 tools/generate_models.py --source /path/to/PrintModelUtils.java --out timiniprint/data/printer_models.json
+- If `--source` is omitted, the script tries its default decompiler path and exits with a clear error if missing.
+
+## Model registry integrity policy
+- On load, the registry validates duplicate `model_no` values and `head_name` collisions.
+- If duplicates point to equivalent print profiles, runtime stays deterministic: first entry wins and a `RuntimeWarning` lists the conflicting entries.
+- If duplicates/collisions point to conflicting print profiles, lookup for that key is blocked with `PrinterModelLookupConflictError` instead of silently picking an entry.
+- Device-name detection (`detect_from_device_name`) stays non-fatal for scan flows: it emits a warning and returns no match for ambiguous keys.
+
+## Tests
+- Run the unit test suite (standard library `unittest`):
+  python3 -m unittest discover -s tests -p 'test_*.py'
+- CI runs the same suite on GitHub Actions: `.github/workflows/ci.yml`.
+
+## Release Notes
+- Changelog: [CHANGELOG.md](CHANGELOG.md)
+- Latest notes: [docs/release-notes-2026-02-22.md](docs/release-notes-2026-02-22.md)
 
 ## Supported formats
 - Images: .png .jpg .jpeg .gif .bmp

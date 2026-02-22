@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Iterator, Optional
 
-from ..protocol import build_job
+from ..protocol import iter_job
 from ..rendering.converters import Page, PageLoader
 from ..rendering.renderer import image_to_bw_pixels
 from ..devices.models import PrinterModel
 
 DEFAULT_BLACKENING = 3
-DEFAULT_FEED_PADDING = 12
+DEFAULT_FEED_PADDING = 0
 DEFAULT_IMAGE_ENERGY = 5000
 DEFAULT_TEXT_ENERGY = 8000
 
@@ -29,7 +29,7 @@ class PrintSettings:
     trim_side_margins: bool = True
     trim_top_bottom_margins: bool = True
     pdf_pages: Optional[str] = None
-    pdf_page_gap_mm: int = 5
+    pdf_page_gap_mm: int = 0
 
 
 class PrintJobBuilder:
@@ -53,16 +53,18 @@ class PrintJobBuilder:
         )
 
     def build_from_file(self, path: str) -> bytes:
+        return b"".join(self.iter_from_file(path))
+
+    def iter_from_file(self, path: str) -> Iterator[bytes]:
         self._validate_input_path(path)
         width = self._normalized_width(self.model.width)
         pages = self.page_loader.load(path, width)
-        data_parts: List[bytes] = []
         for page in pages:
             is_text = self._select_text_mode(page)
             pixels = image_to_bw_pixels(page.image, dither=self._use_dither(page))
             speed = self.model.text_print_speed if is_text else self.model.img_print_speed
             energy = self._select_energy(is_text)
-            job = build_job(
+            yield from iter_job(
                 pixels,
                 width,
                 is_text=is_text,
@@ -75,8 +77,6 @@ class PrintJobBuilder:
                 feed_padding=self.settings.feed_padding,
                 dev_dpi=self.model.dev_dpi,
             )
-            data_parts.append(job)
-        return b"".join(data_parts)
 
     def _use_dither(self, page: Page) -> bool:
         return self.settings.dither and page.dither

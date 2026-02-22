@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import List
+from typing import Iterator, List
 
 from .commands import feed_paper_cmd, make_packet
 
@@ -70,23 +70,44 @@ def build_line_packets(
     line_feed_every: int,
 ) -> bytes:
     """Build data packets for all lines of a raster image."""
+    return b"".join(
+        iter_line_packets(
+            pixels,
+            width,
+            speed,
+            compress,
+            lsb_first,
+            new_format,
+            line_feed_every,
+        )
+    )
+
+
+def iter_line_packets(
+    pixels: List[int],
+    width: int,
+    speed: int,
+    compress: bool,
+    lsb_first: bool,
+    new_format: bool,
+    line_feed_every: int,
+) -> Iterator[bytes]:
+    """Yield data packets for all lines of a raster image."""
     if width % 8 != 0:
         raise ValueError("Width must be divisible by 8")
     height = len(pixels) // width
     width_bytes = width // 8
-    out = bytearray()
     for row in range(height):
         line = pixels[row * width : (row + 1) * width]
         if compress:
             rle = rle_encode_line(line)
             if len(rle) <= width_bytes:
-                out += make_packet(0xBF, bytes(rle), new_format)
+                yield make_packet(0xBF, bytes(rle), new_format)
             else:
                 raw = pack_line(line, lsb_first)
-                out += make_packet(0xA2, raw, new_format)
+                yield make_packet(0xA2, raw, new_format)
         else:
             raw = pack_line(line, lsb_first)
-            out += make_packet(0xA2, raw, new_format)
+            yield make_packet(0xA2, raw, new_format)
         if line_feed_every and (row + 1) % line_feed_every == 0:
-            out += feed_paper_cmd(speed, new_format)
-    return bytes(out)
+            yield feed_paper_cmd(speed, new_format)

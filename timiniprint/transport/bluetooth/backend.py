@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from typing import List, Optional, Tuple
+from typing import Iterable, Iterator, List, Optional, Tuple
 
 from .adapters import _get_ble_adapter, _get_classic_adapter
 from .constants import RFCOMM_CHANNELS, IS_WINDOWS
@@ -52,8 +52,17 @@ class SppBackend:
         await loop.run_in_executor(None, self._disconnect_blocking)
 
     async def write(self, data: bytes, chunk_size: int, interval_ms: int) -> None:
+        await self.write_iter((data,), chunk_size, interval_ms)
+
+    async def write_iter(self, data_chunks: Iterable[bytes], chunk_size: int, interval_ms: int) -> None:
         loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self._write_blocking, data, chunk_size, interval_ms)
+        await loop.run_in_executor(
+            None,
+            self._write_iter_blocking,
+            data_chunks,
+            chunk_size,
+            interval_ms,
+        )
 
     def _connect_blocking(self, device: DeviceInfo, pairing_hint: Optional[bool]) -> None:
         if self._connected:
@@ -122,17 +131,23 @@ class SppBackend:
             self._transport = None
 
     def _write_blocking(self, data: bytes, chunk_size: int, interval_ms: int) -> None:
+        self._write_iter_blocking((data,), chunk_size, interval_ms)
+
+    def _write_iter_blocking(self, data_chunks: Iterable[bytes], chunk_size: int, interval_ms: int) -> None:
         if not self._sock or not self._connected:
             raise RuntimeError("Not connected to a Bluetooth device")
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be >= 1")
         interval = max(0.0, interval_ms / 1000.0)
-        offset = 0
-        while offset < len(data):
-            chunk = data[offset : offset + chunk_size]
-            with self._lock:
-                _send_all(self._sock, chunk)
-            offset += len(chunk)
-            if interval:
-                time.sleep(interval)
+        iterator = iter(data_chunks)
+        try:
+            for chunk in _iter_transfer_chunks(iterator, chunk_size):
+                with self._lock:
+                    _send_all(self._sock, chunk)
+                if interval:
+                    time.sleep(interval)
+        finally:
+            _close_iterator(iterator)
 
 
 def _scan_blocking(
@@ -167,21 +182,15 @@ def _scan_blocking(
             except Exception as exc:
                 ble_failure = exc
 
-    if classic_devices:
-        devices = DeviceInfo.dedupe(classic_devices)
-        return devices, []
-    if ble_devices:
-        devices = DeviceInfo.dedupe(ble_devices)
-        if classic_failure:
-            failures.append(ScanFailure(DeviceTransport.CLASSIC, classic_failure))
-        if ble_failure:
-            failures.append(ScanFailure(DeviceTransport.BLE, ble_failure))
-        return devices, failures
-
     if classic_failure:
         failures.append(ScanFailure(DeviceTransport.CLASSIC, classic_failure))
     if ble_failure:
         failures.append(ScanFailure(DeviceTransport.BLE, ble_failure))
+
+    devices = DeviceInfo.dedupe([*classic_devices, *ble_devices])
+    if devices:
+        return devices, failures
+
     if attempts and failures and len(failures) >= attempts:
         detail = "; ".join(f"{item.transport.value}: {item.error}" for item in failures)
         raise RuntimeError(f"Bluetooth scan failed ({detail})")
@@ -217,6 +226,24 @@ def _send_all(sock: SocketLike, data: bytes) -> None:
         if not sent:
             raise RuntimeError("Bluetooth send failed")
         offset += sent
+
+
+def _iter_transfer_chunks(data_chunks: Iterable[bytes], chunk_size: int) -> Iterator[bytes]:
+    for data in data_chunks:
+        if not data:
+            continue
+        if not isinstance(data, (bytes, bytearray, memoryview)):
+            raise TypeError(f"Expected bytes-like chunk, got {type(data).__name__}")
+        offset = 0
+        while offset < len(data):
+            yield data[offset : offset + chunk_size]
+            offset += chunk_size
+
+
+def _close_iterator(iterator: Iterator[bytes]) -> None:
+    close = getattr(iterator, "close", None)
+    if callable(close):
+        close()
 
 
 def _is_timeout_error(exc: Exception) -> bool:
