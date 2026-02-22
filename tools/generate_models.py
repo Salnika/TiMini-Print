@@ -1,11 +1,23 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
 import json
 import re
+import sys
 from pathlib import Path
+from typing import Optional, Sequence
 
-ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "com.frogtosea.tinyPrint.apk_Decompiler.com" / "sources" / "com" / "Utils" / "PrintModelUtils.java"
-OUT = ROOT / "emx_040256_printer" / "timiniprint" / "data" / "printer_models.json"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SOURCE_CANDIDATES = [
+    REPO_ROOT
+    / "com.frogtosea.tinyPrint.apk_Decompiler.com"
+    / "sources"
+    / "com"
+    / "Utils"
+    / "PrintModelUtils.java",
+]
+DEFAULT_OUT = REPO_ROOT / "timiniprint" / "data" / "printer_models.json"
 
 CONSTANTS = {
     "OS2WindowsMetricsTable.WEIGHT_CLASS_LIGHT": 300,
@@ -18,6 +30,48 @@ CONSTANTS = {
     "AccessibilityNodeInfoCompat.EXTRA_DATA_TEXT_CHARACTER_LOCATION_ARG_MAX_LENGTH": 20000,
     "PDLayoutAttributeObject.GLYPH_ORIENTATION_VERTICAL_ZERO_DEGREES": "0",
 }
+
+
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate timiniprint printer model JSON from PrintModelUtils.java"
+    )
+    parser.add_argument(
+        "--source",
+        metavar="PATH",
+        help="Path to PrintModelUtils.java (required when default source is not present)",
+    )
+    parser.add_argument(
+        "--out",
+        metavar="PATH",
+        help=f"Output JSON path (default: {DEFAULT_OUT})",
+    )
+    return parser.parse_args(argv)
+
+
+def resolve_source(path: Optional[str]) -> Path:
+    if path:
+        source = Path(path).expanduser()
+        if not source.is_file():
+            raise FileNotFoundError(f"Source file not found: {source}")
+        return source
+    for candidate in DEFAULT_SOURCE_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    checked = ", ".join(str(candidate) for candidate in DEFAULT_SOURCE_CANDIDATES)
+    raise FileNotFoundError(
+        "Could not find default source file. Pass --source PATH to PrintModelUtils.java "
+        f"(checked: {checked})"
+    )
+
+
+def resolve_out(path: Optional[str]) -> Path:
+    if not path:
+        return DEFAULT_OUT
+    out = Path(path).expanduser()
+    if out.exists() and out.is_dir():
+        raise IsADirectoryError(f"Output path must be a file, got directory: {out}")
+    return out
 
 
 def extract_args(text: str, start: int) -> str:
@@ -37,9 +91,9 @@ def extract_args(text: str, start: int) -> str:
         else:
             if ch == '"':
                 in_str = True
-            elif ch == '(':
+            elif ch == "(":
                 depth += 1
-            elif ch == ')':
+            elif ch == ")":
                 depth -= 1
                 if depth == 0:
                     return text[start:i]
@@ -72,13 +126,13 @@ def split_args(arg_str: str) -> list[str]:
             elif ch in ")]}":
                 depth -= 1
                 cur.append(ch)
-            elif ch == ',' and depth == 0:
-                args.append(''.join(cur).strip())
+            elif ch == "," and depth == 0:
+                args.append("".join(cur).strip())
                 cur = []
             else:
                 cur.append(ch)
     if cur:
-        args.append(''.join(cur).strip())
+        args.append("".join(cur).strip())
     return args
 
 
@@ -107,10 +161,11 @@ def parse_token(tok: str):
     raise ValueError(f"Unknown token: {tok}")
 
 
-def main() -> None:
-    text = SOURCE.read_text(encoding="utf-8")
+def build_models(text: str, source: Path) -> list[dict]:
     pattern = re.compile(r"new\s+PrinterModel\.DataBean\(")
     starts = [m.end() for m in pattern.finditer(text)]
+    if not starts:
+        raise ValueError(f"No PrinterModel.DataBean entries found in source: {source}")
     models = []
 
     for start in starts:
@@ -156,11 +211,24 @@ def main() -> None:
             model["a4xii"] = args[-1]
 
         models.append(model)
+    return models
 
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(models, indent=2, ensure_ascii=True), encoding="utf-8")
-    print(f"Wrote {len(models)} models to {OUT}")
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = parse_args(argv)
+    try:
+        source = resolve_source(args.source)
+        out = resolve_out(args.out)
+        text = source.read_text(encoding="utf-8")
+        models = build_models(text, source)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(models, indent=2, ensure_ascii=True), encoding="utf-8")
+        print(f"Wrote {len(models)} models to {out}")
+        return 0
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

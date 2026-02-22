@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+import warnings
+from dataclasses import dataclass, field, fields
 from enum import Enum
 from pathlib import Path
 from typing import Dict, Iterable, Optional, List, Tuple
@@ -32,6 +33,10 @@ class PrinterModelMatchSource(Enum):
 class PrinterModelAliasKind(Enum):
     HEAD_NAME = "head_name"
     MAC = "mac"
+
+
+class PrinterModelLookupConflictError(RuntimeError):
+    """Raised when a model lookup maps to conflicting model entries."""
 
 
 @dataclass(frozen=True)
@@ -230,10 +235,26 @@ class PrinterModelAliasRegistry:
 
 class PrinterModelRegistry:
     _cache: Dict[Tuple[Path, Path], "PrinterModelRegistry"] = {}
+    _PROFILE_FIELDS = tuple(
+        field_info.name
+        for field_info in fields(PrinterModel)
+        if field_info.name not in {"model_no", "head_name"}
+    )
 
     def __init__(self, models: Iterable[PrinterModel], alias_registry: PrinterModelAliasRegistry) -> None:
         self._models = list(models)
         self._aliases = alias_registry
+        self._model_positions = {id(model): index for index, model in enumerate(self._models)}
+        self._models_by_model_no_exact = self._build_exact_index(self._models, "model_no")
+        self._models_by_head_name_exact = self._build_exact_index(self._models, "head_name")
+        self._models_by_model_no = self._build_index(self._models, "model_no")
+        self._models_by_head_name = self._build_index(self._models, "head_name")
+        self._duplicate_model_no = self._extract_duplicates(self._models_by_model_no)
+        self._duplicate_head_name = self._extract_duplicates(self._models_by_head_name)
+        self._ambiguous_model_no = self._extract_ambiguous_groups(self._duplicate_model_no)
+        self._ambiguous_head_name = self._extract_ambiguous_groups(self._duplicate_head_name)
+        self._warn_on_duplicates("model_no", self._duplicate_model_no, self._ambiguous_model_no)
+        self._warn_on_duplicates("head_name", self._duplicate_head_name, self._ambiguous_head_name)
 
     @classmethod
     def load(cls, path: Path = DATA_PATH) -> "PrinterModelRegistry":
@@ -254,25 +275,68 @@ class PrinterModelRegistry:
         return list(self._models)
 
     def get(self, model_no: str) -> Optional[PrinterModel]:
-        for model in self._models:
-            if model.model_no == model_no:
-                return model
-        return None
+        if not model_no:
+            return None
+        exact = self._lookup_exact_key(
+            key_name="model_no",
+            requested_value=model_no,
+            key=model_no.strip(),
+            index=self._models_by_model_no_exact,
+        )
+        if exact:
+            return exact
+        return self._lookup_key(
+            key_name="model_no",
+            requested_value=model_no,
+            key=self._normalize_lookup_key(model_no),
+            index=self._models_by_model_no,
+            ambiguous=self._ambiguous_model_no,
+        )
 
     def get_by_head_name(self, head_name: str) -> Optional[PrinterModel]:
         if not head_name:
             return None
-        target = head_name.lower()
-        for model in self._models:
-            if model.head_name and model.head_name.lower() == target:
-                return model
-        for model in self._models:
-            if model.model_no.lower() == target:
-                return model
-        return None
+        exact_key = head_name.strip()
+        by_head_exact = self._lookup_exact_key(
+            key_name="head_name",
+            requested_value=head_name,
+            key=exact_key,
+            index=self._models_by_head_name_exact,
+        )
+        if by_head_exact:
+            return by_head_exact
+        by_model_exact = self._lookup_exact_key(
+            key_name="model_no",
+            requested_value=head_name,
+            key=exact_key,
+            index=self._models_by_model_no_exact,
+        )
+        if by_model_exact:
+            return by_model_exact
+        target = self._normalize_lookup_key(head_name)
+        by_head_name = self._lookup_key(
+            key_name="head_name",
+            requested_value=head_name,
+            key=target,
+            index=self._models_by_head_name,
+            ambiguous=self._ambiguous_head_name,
+        )
+        if by_head_name:
+            return by_head_name
+        return self._lookup_key(
+            key_name="model_no",
+            requested_value=head_name,
+            key=target,
+            index=self._models_by_model_no,
+            ambiguous=self._ambiguous_model_no,
+        )
 
     def detect_from_device_name(self, name: str, address: Optional[str] = None) -> Optional[PrinterModel]:
-        match = self.detect_with_origin(name, address)
+        try:
+            match = self.detect_with_origin(name, address)
+        except PrinterModelLookupConflictError as exc:
+            warnings.warn(str(exc), RuntimeWarning, stacklevel=2)
+            return None
         if not match:
             return None
         return match.model
@@ -280,20 +344,29 @@ class PrinterModelRegistry:
     def detect_with_origin(self, name: str, address: Optional[str] = None) -> Optional[PrinterModelMatch]:
         if not name:
             return None
-        name_lower = name.lower()
-        match = None
-        for model in self._models:
-            if model.head_name and name_lower.startswith(model.head_name.lower()):
-                if match is None or len(model.head_name) > len(match.head_name):
-                    match = model
-        if match:
-            return PrinterModelMatch(model=match, source=PrinterModelMatchSource.HEAD_NAME)
-        for model in self._models:
-            if name_lower.startswith(model.model_no.lower()):
-                if match is None or len(model.model_no) > len(match.model_no):
-                    match = model
-        if match:
-            return PrinterModelMatch(model=match, source=PrinterModelMatchSource.MODEL_NO)
+        name_lower = name.lower().strip()
+        head_name_key = self._best_prefix_key(name_lower, self._models_by_head_name)
+        if head_name_key is not None:
+            model = self._lookup_key(
+                key_name="head_name",
+                requested_value=name,
+                key=head_name_key,
+                index=self._models_by_head_name,
+                ambiguous=self._ambiguous_head_name,
+            )
+            if model:
+                return PrinterModelMatch(model=model, source=PrinterModelMatchSource.HEAD_NAME)
+        model_no_key = self._best_prefix_key(name_lower, self._models_by_model_no)
+        if model_no_key is not None:
+            model = self._lookup_key(
+                key_name="model_no",
+                requested_value=name,
+                key=model_no_key,
+                index=self._models_by_model_no,
+                ambiguous=self._ambiguous_model_no,
+            )
+            if model:
+                return PrinterModelMatch(model=model, source=PrinterModelMatchSource.MODEL_NO)
         return self._detect_from_alias(name, address)
 
     def _detect_from_alias(self, name: str, address: Optional[str]) -> Optional[PrinterModelMatch]:
@@ -308,3 +381,140 @@ class PrinterModelRegistry:
             source=PrinterModelMatchSource.ALIAS,
             alias_kind=alias_match.kind,
         )
+
+    @staticmethod
+    def _normalize_lookup_key(value: str) -> str:
+        return value.strip().lower()
+
+    @classmethod
+    def _build_index(
+        cls,
+        models: Iterable[PrinterModel],
+        attr_name: str,
+    ) -> Dict[str, List[PrinterModel]]:
+        index: Dict[str, List[PrinterModel]] = {}
+        for model in models:
+            value = getattr(model, attr_name, "")
+            normalized = cls._normalize_lookup_key(value)
+            if not normalized:
+                continue
+            index.setdefault(normalized, []).append(model)
+        return index
+
+    @staticmethod
+    def _build_exact_index(
+        models: Iterable[PrinterModel],
+        attr_name: str,
+    ) -> Dict[str, List[PrinterModel]]:
+        index: Dict[str, List[PrinterModel]] = {}
+        for model in models:
+            value = (getattr(model, attr_name, "") or "").strip()
+            if not value:
+                continue
+            index.setdefault(value, []).append(model)
+        return index
+
+    @staticmethod
+    def _extract_duplicates(index: Dict[str, List[PrinterModel]]) -> Dict[str, List[PrinterModel]]:
+        return {key: entries for key, entries in index.items() if len(entries) > 1}
+
+    @classmethod
+    def _profile_signature(cls, model: PrinterModel) -> Tuple[object, ...]:
+        return tuple(getattr(model, field_name) for field_name in cls._PROFILE_FIELDS)
+
+    @classmethod
+    def _extract_ambiguous_groups(
+        cls,
+        duplicates: Dict[str, List[PrinterModel]],
+    ) -> Dict[str, List[PrinterModel]]:
+        ambiguous: Dict[str, List[PrinterModel]] = {}
+        for key, entries in duplicates.items():
+            signatures = {cls._profile_signature(model) for model in entries}
+            if len(signatures) > 1:
+                ambiguous[key] = entries
+        return ambiguous
+
+    def _warn_on_duplicates(
+        self,
+        key_name: str,
+        duplicates: Dict[str, List[PrinterModel]],
+        ambiguous: Dict[str, List[PrinterModel]],
+    ) -> None:
+        if not duplicates:
+            return
+        lines = [f"Detected duplicate {key_name} entries in printer model registry."]
+        for key, entries in duplicates.items():
+            resolution = (
+                "case-insensitive lookup for this key is blocked (conflicting profiles); "
+                "exact-case lookup still works when unique"
+                if key in ambiguous
+                else "first entry is used deterministically"
+            )
+            lines.append(
+                f"- {key_name} '{key}': {self._format_conflict_entries(entries)} -> {resolution}"
+            )
+        warnings.warn("\n".join(lines), RuntimeWarning, stacklevel=3)
+
+    @classmethod
+    def _entries_are_ambiguous(cls, entries: List[PrinterModel]) -> bool:
+        signatures = {cls._profile_signature(model) for model in entries}
+        return len(signatures) > 1
+
+    def _lookup_exact_key(
+        self,
+        key_name: str,
+        requested_value: str,
+        key: str,
+        index: Dict[str, List[PrinterModel]],
+    ) -> Optional[PrinterModel]:
+        if not key:
+            return None
+        entries = index.get(key)
+        if not entries:
+            return None
+        if len(entries) > 1 and self._entries_are_ambiguous(entries):
+            raise PrinterModelLookupConflictError(
+                f"Ambiguous {key_name} '{requested_value}'. Conflicting entries: "
+                f"{self._format_conflict_entries(entries)}."
+            )
+        return entries[0]
+
+    def _lookup_key(
+        self,
+        key_name: str,
+        requested_value: str,
+        key: str,
+        index: Dict[str, List[PrinterModel]],
+        ambiguous: Dict[str, List[PrinterModel]],
+    ) -> Optional[PrinterModel]:
+        if not key:
+            return None
+        entries = index.get(key)
+        if not entries:
+            return None
+        if key in ambiguous:
+            raise PrinterModelLookupConflictError(
+                f"Ambiguous {key_name} '{requested_value}'. Conflicting entries: "
+                f"{self._format_conflict_entries(entries)}."
+            )
+        return entries[0]
+
+    @staticmethod
+    def _best_prefix_key(name_lower: str, index: Dict[str, List[PrinterModel]]) -> Optional[str]:
+        best_match: Optional[str] = None
+        best_length = 0
+        for key in index:
+            if name_lower.startswith(key) and len(key) > best_length:
+                best_match = key
+                best_length = len(key)
+        return best_match
+
+    def _format_conflict_entries(self, entries: List[PrinterModel]) -> str:
+        parts = []
+        for model in entries:
+            position = self._model_positions.get(id(model), -1)
+            parts.append(
+                f"#{position} model_no='{model.model_no.strip()}' head_name='{model.head_name.strip()}' "
+                f"print_size={model.print_size} dpi={model.dev_dpi} img_mtu={model.img_mtu} interval_ms={model.interval_ms}"
+            )
+        return "; ".join(parts)
