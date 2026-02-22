@@ -108,6 +108,17 @@ def launch_gui() -> int:
     return 0
 
 
+def _tkinter_missing_message() -> str:
+    message = "Tk support is missing in this Python runtime (_tkinter not found), so GUI mode cannot start."
+    if sys.platform == "darwin":
+        message += (
+            f" On macOS with Homebrew Python {sys.version_info.major}.{sys.version_info.minor}, "
+            f"install Tk with: brew install python-tk@{sys.version_info.major}.{sys.version_info.minor}"
+        )
+    message += " Use CLI mode by passing arguments (run: python3 timiniprint.py --help)."
+    return message
+
+
 class _CountingStream:
     def __init__(self, chunks: Iterable[bytes]) -> None:
         self._iterator = iter(chunks)
@@ -536,7 +547,13 @@ def main() -> int:
     reporter = reporting.Reporter([reporting.StderrSink()])
     emit_startup_warnings(reporter)
     if len(sys.argv) == 1:
-        return launch_gui()
+        try:
+            return launch_gui()
+        except ModuleNotFoundError as exc:
+            if exc.name == "_tkinter":
+                reporter.error(detail=_tkinter_missing_message(), exc=exc)
+                return 2
+            raise
     args = parse_args()
     try:
         _validate_serial_options(args)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import sys
 import unittest
 from unittest.mock import patch
@@ -85,6 +86,15 @@ class CliArgsTests(unittest.TestCase):
         with self.assertRaises(ValueError) as error:
             timini_cli._validate_serial_options(args)
         self.assertIn("Feed padding", str(error.exception))
+
+    def test_main_handles_missing_tkinter_in_gui_mode(self) -> None:
+        with patch.object(sys, "argv", ["timiniprint.py"]), patch.object(
+            timini_cli,
+            "launch_gui",
+            side_effect=ModuleNotFoundError("No module named '_tkinter'", name="_tkinter"),
+        ), patch.object(timini_cli, "emit_startup_warnings"), patch("sys.stderr", new_callable=io.StringIO):
+            exit_code = timini_cli.main()
+        self.assertEqual(exit_code, 2)
 
 
 if __name__ == "__main__":
