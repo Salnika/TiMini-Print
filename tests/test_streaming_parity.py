@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from timiniprint.app import cli as timini_cli
 from timiniprint.devices.models import PrinterModel
 from timiniprint.printing import PrintJobBuilder, PrintSettings
 from timiniprint.protocol import (
@@ -145,6 +146,25 @@ class StreamingParityTests(unittest.TestCase):
             builder = PrintJobBuilder(TEST_MODEL, PrintSettings(text_mode=True))
             legacy = builder.build_from_file(str(text_path))
             streaming = b"".join(builder.iter_from_file(str(text_path)))
+        self.assertEqual(legacy, streaming)
+
+    def test_cli_build_and_iter_parity(self) -> None:
+        legacy = timini_cli.build_print_data(
+            TEST_MODEL,
+            path=None,
+            text_mode=True,
+            text_input="hello from streaming",
+            text_wrap=True,
+        )
+        streaming = b"".join(
+            timini_cli.iter_print_data(
+                TEST_MODEL,
+                path=None,
+                text_mode=True,
+                text_input="hello from streaming",
+                text_wrap=True,
+            )
+        )
         self.assertEqual(legacy, streaming)
 
 

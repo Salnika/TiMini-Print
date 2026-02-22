@@ -23,7 +23,7 @@ data = build_job_from_raster(
     compress=True,
     lsb_first=True,
     new_format=False,
-    feed_padding=12,
+    feed_padding=0,
     dev_dpi=203,
 )
 
@@ -59,7 +59,7 @@ data = build_job_from_raster(
     compress=True,
     lsb_first=True,
     new_format=False,
-    feed_padding=12,
+    feed_padding=0,
     dev_dpi=203,
 )
 ```
@@ -89,7 +89,7 @@ data = build_job_from_raster(
     compress=model.new_compress,
     lsb_first=not model.a4xii,
     new_format=model.new_format,
-    feed_padding=12,
+    feed_padding=0,
     dev_dpi=model.dev_dpi,
 )
 ```
