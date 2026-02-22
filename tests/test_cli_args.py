@@ -60,9 +60,31 @@ class CliArgsTests(unittest.TestCase):
         self.assertIn("Serial baud", str(error.exception))
 
     def test_parse_pdf_options(self) -> None:
-        args = _parse(["--pdf-pages", "1,3-5", "--pdf-page-gap", "8", "file.pdf"])
+        args = _parse(
+            [
+                "--pdf-pages",
+                "1,3-5",
+                "--pdf-page-gap",
+                "8",
+                "--feed-padding",
+                "3",
+                "file.pdf",
+            ]
+        )
         self.assertEqual(args.pdf_pages, "1,3-5")
         self.assertEqual(args.pdf_page_gap, 8)
+        self.assertEqual(args.feed_padding, 3)
+
+    def test_pdf_gap_and_feed_padding_defaults_to_zero(self) -> None:
+        args = _parse(["--text", "hello"])
+        self.assertEqual(timini_cli._resolve_pdf_page_gap(args), 0)
+        self.assertEqual(timini_cli._resolve_feed_padding(args), 0)
+
+    def test_validate_feed_padding_range(self) -> None:
+        args = _parse(["--feed-padding", "999", "--text", "hello"])
+        with self.assertRaises(ValueError) as error:
+            timini_cli._validate_serial_options(args)
+        self.assertIn("Feed padding", str(error.exception))
 
 
 if __name__ == "__main__":

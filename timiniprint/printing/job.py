@@ -10,7 +10,7 @@ from ..rendering.renderer import image_to_bw_pixels
 from ..devices.models import PrinterModel
 
 DEFAULT_BLACKENING = 3
-DEFAULT_FEED_PADDING = 12
+DEFAULT_FEED_PADDING = 0
 DEFAULT_IMAGE_ENERGY = 5000
 DEFAULT_TEXT_ENERGY = 8000
 
@@ -29,7 +29,7 @@ class PrintSettings:
     trim_side_margins: bool = True
     trim_top_bottom_margins: bool = True
     pdf_pages: Optional[str] = None
-    pdf_page_gap_mm: int = 5
+    pdf_page_gap_mm: int = 0
 
 
 class PrintJobBuilder:

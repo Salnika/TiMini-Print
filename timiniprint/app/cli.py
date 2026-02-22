@@ -22,6 +22,8 @@ MIN_SERIAL_CHUNK_SIZE = 1
 MAX_SERIAL_CHUNK_SIZE = 65535
 MIN_SERIAL_INTERVAL_MS = 0
 MAX_SERIAL_INTERVAL_MS = 60000
+MIN_FEED_PADDING = 0
+MAX_FEED_PADDING = 255
 
 
 def parse_args() -> argparse.Namespace:
@@ -43,7 +45,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--text-columns", type=int, metavar="N", help="Target number of characters per line for text rendering")
     parser.add_argument("--text-hard-wrap", action="store_true", help="Disable whitespace word wrapping (enable hard-wrap by width) for text rendering (.txt or --text)")
     parser.add_argument("--pdf-pages", metavar="PAGES", help="PDF pages to print (e.g. 1,3-5). Default: all pages")
-    parser.add_argument("--pdf-page-gap", type=int, metavar="MM", help="Extra vertical gap between PDF pages in millimeters (default: 5)")
+    parser.add_argument("--pdf-page-gap", type=int, metavar="MM", help="Extra vertical gap between PDF pages in millimeters (default: 0)")
+    parser.add_argument("--feed-padding", type=int, metavar="N", help="Extra feed padding at end of each page/job (default: 0)")
     parser.add_argument("--no-trim-side-margins", action="store_false", dest="trim_side_margins", help="Disable auto-trimming white side margins for images and PDFs")
     parser.add_argument("--no-trim-top-bottom-margins", action="store_false", dest="trim_top_bottom_margins", help="Disable auto-trimming white top/bottom margins for images and PDFs")
     parser.add_argument("--darkness", type=int, choices=range(1, 6), help="Print darkness (1-5)")
@@ -132,6 +135,7 @@ def build_print_data(
     trim_top_bottom_margins: bool = True,
     pdf_pages: Optional[str] = None,
     pdf_page_gap_mm: int = 5,
+    feed_padding: Optional[int] = None,
 ) -> bytes:
     return b"".join(
         iter_print_data(
@@ -147,6 +151,7 @@ def build_print_data(
             trim_top_bottom_margins,
             pdf_pages,
             pdf_page_gap_mm,
+            feed_padding,
         )
     )
 
@@ -164,6 +169,7 @@ def iter_print_data(
     trim_top_bottom_margins: bool = True,
     pdf_pages: Optional[str] = None,
     pdf_page_gap_mm: int = 5,
+    feed_padding: Optional[int] = None,
 ) -> Iterator[bytes]:
     from ..printing import PrintJobBuilder, PrintSettings
 
@@ -179,6 +185,13 @@ def iter_print_data(
     )
     if blackening is not None:
         settings.blackening = blackening
+    if feed_padding is not None:
+        settings.feed_padding = _validate_int_range(
+            "Feed padding",
+            feed_padding,
+            MIN_FEED_PADDING,
+            MAX_FEED_PADDING,
+        )
     builder = PrintJobBuilder(model, settings)
     if text_input is None:
         if not path:
@@ -253,10 +266,16 @@ def _resolve_pdf_pages(args: argparse.Namespace) -> Optional[str]:
 
 def _resolve_pdf_page_gap(args: argparse.Namespace) -> int:
     if args.pdf_page_gap is None:
-        return 5
+        return 0
     if args.pdf_page_gap < 0:
         raise ValueError("PDF page gap must be >= 0 mm")
     return args.pdf_page_gap
+
+
+def _resolve_feed_padding(args: argparse.Namespace) -> int:
+    if args.feed_padding is None:
+        return 0
+    return _validate_int_range("Feed padding", args.feed_padding, MIN_FEED_PADDING, MAX_FEED_PADDING)
 
 
 def _resolve_trim_side_margins(args: argparse.Namespace) -> bool:
@@ -302,6 +321,13 @@ def _validate_serial_options(args: argparse.Namespace) -> None:
             args.interval_ms,
             MIN_SERIAL_INTERVAL_MS,
             MAX_SERIAL_INTERVAL_MS,
+        )
+    if args.feed_padding is not None:
+        _validate_int_range(
+            "Feed padding",
+            args.feed_padding,
+            MIN_FEED_PADDING,
+            MAX_FEED_PADDING,
         )
 
 
@@ -391,6 +417,7 @@ def print_bluetooth(
                 _resolve_trim_top_bottom_margins(args),
                 _resolve_pdf_pages(args),
                 _resolve_pdf_page_gap(args),
+                _resolve_feed_padding(args),
             )
         )
         _debug_log(args, f"model={model.model_no}")
@@ -432,6 +459,7 @@ def print_serial(args: argparse.Namespace) -> int:
             _resolve_trim_top_bottom_margins(args),
             _resolve_pdf_pages(args),
             _resolve_pdf_page_gap(args),
+            _resolve_feed_padding(args),
         )
     )
     _debug_log(args, f"model={model.model_no}")
