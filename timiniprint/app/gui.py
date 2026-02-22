@@ -12,9 +12,10 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from .diagnostics import emit_startup_warnings
+from .gui_state import GuiRuntimeState
+from . import gui_actions, gui_widgets
 from .. import reporting
 from ..devices import DeviceResolver, PrinterModelRegistry
-from ..rendering.converters.text import TextConverter
 from ..transport.bluetooth import DeviceInfo, SppBackend
 from ..transport.bluetooth.types import DeviceTransport
 
@@ -71,11 +72,12 @@ class TiMiniPrintGUI(tk.Tk):
         self.trim_margins_var = tk.BooleanVar(value=True)
         self.trim_top_bottom_margins_var = tk.BooleanVar(value=True)
         self.pdf_pages_var = tk.StringVar()
-        self.pdf_gap_var = tk.IntVar(value=5)
+        self.pdf_gap_var = tk.IntVar(value=0)
         self.status_var = tk.StringVar(
             value=reporting.MessageCatalog.resolve("status", reporting.STATUS_IDLE) or "Idle"
         )
         self.connected_model = None
+        self.runtime = GuiRuntimeState()
         self._connecting = False
         self._paper_motion_action = None
         self._paper_motion_job = None
@@ -91,143 +93,49 @@ class TiMiniPrintGUI(tk.Tk):
         self._set_connected_state(False)
         self.after(100, self._process_queue)
         self.after(200, self.scan)
-        
+
+    @property
+    def _connecting(self) -> bool:
+        return self.runtime.connecting
+
+    @_connecting.setter
+    def _connecting(self, value: bool) -> None:
+        self.runtime.connecting = bool(value)
+
+    @property
+    def _paper_motion_action(self):
+        return self.runtime.paper_motion_action
+
+    @_paper_motion_action.setter
+    def _paper_motion_action(self, value) -> None:
+        self.runtime.paper_motion_action = value
+
+    @property
+    def _paper_motion_job(self):
+        return self.runtime.paper_motion_job
+
+    @_paper_motion_job.setter
+    def _paper_motion_job(self, value) -> None:
+        self.runtime.paper_motion_job = value
+
+    @property
+    def _paper_motion_busy(self) -> bool:
+        return self.runtime.paper_motion_busy
+
+    @_paper_motion_busy.setter
+    def _paper_motion_busy(self, value: bool) -> None:
+        self.runtime.paper_motion_busy = bool(value)
+
+    @property
+    def _layout_ready(self) -> bool:
+        return self.runtime.layout_ready
+
+    @_layout_ready.setter
+    def _layout_ready(self, value: bool) -> None:
+        self.runtime.layout_ready = bool(value)
+
     def _build_ui(self) -> None:
-        padding = {"padx": 10, "pady": 6}
-
-        device_frame = ttk.LabelFrame(self, text="Bluetooth")
-        device_frame.pack(fill="x", padx=10, pady=10)
-        device_frame.columnconfigure(1, weight=1)
-
-        ttk.Label(device_frame, text="Device:").grid(row=0, column=0, sticky="w", **padding)
-        self.device_combo = ttk.Combobox(device_frame, textvariable=self.device_var, width=48, state="readonly")
-        self.device_combo.grid(row=0, column=1, sticky="ew", **padding)
-
-        self.refresh_button = ttk.Button(device_frame, text="Refresh", command=self.scan)
-        self.refresh_button.grid(row=0, column=2, **padding)
-        ttk.Label(device_frame, text="Model:").grid(row=1, column=0, sticky="w", **padding)
-        self.model_label = ttk.Label(device_frame, textvariable=self.model_var, width=48)
-        self.model_label.grid(row=1, column=1, sticky="ew", **padding)
-
-        self.connection_button = ttk.Button(device_frame, text="Connect", command=self.toggle_connection)
-        self.connection_button.grid(row=1, column=2, sticky="e", **padding)
-
-        file_frame = ttk.LabelFrame(self, text="File")
-        file_frame.pack(fill="x", padx=10, pady=10)
-        file_frame.columnconfigure(1, weight=1)
-
-        ttk.Label(file_frame, text="Path:").grid(row=0, column=0, sticky="w", **padding)
-        self.file_entry = ttk.Entry(file_frame, textvariable=self.file_var, width=48)
-        self.file_entry.grid(row=0, column=1, sticky="ew", **padding)
-        self.browse_button = ttk.Button(file_frame, text="Browse", command=self.browse)
-        self.browse_button.grid(row=0, column=2, **padding)
-
-        options_frame = ttk.LabelFrame(self, text="Options")
-        options_frame.pack(fill="x", padx=10, pady=10)
-        checks_frame = ttk.Frame(options_frame)
-        checks_frame.grid(row=0, column=0, columnspan=3, sticky="w", **padding)
-        self.text_mode_check = ttk.Checkbutton(
-            checks_frame,
-            text="Firmware text mode",
-            variable=self.text_mode_var,
-        )
-        self.text_mode_check.pack(side="left", padx=(0, 12))
-        self.trim_margins_check = ttk.Checkbutton(
-            checks_frame,
-            text="Trim side margins",
-            variable=self.trim_margins_var,
-        )
-        self.trim_margins_check.pack(side="left", padx=(0, 12))
-        self.trim_top_bottom_margins_check = ttk.Checkbutton(
-            checks_frame,
-            text="Trim vertical margins",
-            variable=self.trim_top_bottom_margins_var,
-        )
-        self.trim_top_bottom_margins_check.pack(side="left")
-        ttk.Label(options_frame, text="Darkness:").grid(row=1, column=0, sticky="w", **padding)
-        self.darkness_scale = tk.Scale(
-            options_frame,
-            from_=1,
-            to=5,
-            orient="horizontal",
-            resolution=1,
-            showvalue=False,
-            variable=self.darkness_var,
-        )
-        self.darkness_scale.grid(row=1, column=1, sticky="ew", **padding)
-        self.darkness_value_label = ttk.Label(options_frame, textvariable=self.darkness_var, width=2)
-        self.darkness_value_label.grid(row=1, column=2, sticky="w", **padding)
-        options_frame.columnconfigure(1, weight=1)
-
-        self.text_frame = ttk.LabelFrame(self, text="Txt Options")
-        self.text_frame.columnconfigure(1, weight=1)
-        ttk.Label(self.text_frame, text="Font:").grid(row=0, column=0, sticky="w", **padding)
-        self.text_font_entry = ttk.Entry(self.text_frame, textvariable=self.text_font_var, width=48)
-        self.text_font_entry.grid(row=0, column=1, sticky="ew", **padding)
-        self.text_font_browse = ttk.Button(self.text_frame, text="Browse", command=self.browse_text_font)
-        self.text_font_browse.grid(row=0, column=2, **padding)
-        self.text_font_clear = ttk.Button(self.text_frame, text="Default", command=self.clear_text_font)
-        self.text_font_clear.grid(row=0, column=3, **padding)
-        ttk.Label(self.text_frame, text="Letters per line:").grid(row=1, column=0, sticky="w", **padding)
-        self.text_columns_scale = tk.Scale(
-            self.text_frame,
-            from_=30,
-            to=40,
-            orient="horizontal",
-            resolution=1,
-            showvalue=False,
-            variable=self.text_columns_var,
-        )
-        self.text_columns_scale.grid(row=1, column=1, sticky="ew", **padding)
-        self.text_columns_value_label = ttk.Label(self.text_frame, textvariable=self.text_columns_var, width=4)
-        self.text_columns_value_label.grid(row=1, column=2, sticky="w", **padding)
-        self.text_wrap_check = ttk.Checkbutton(
-            self.text_frame,
-            text="Whitespace wrap",
-            variable=self.text_wrap_var,
-        )
-        self.text_wrap_check.grid(row=1, column=3, sticky="w", **padding)
-
-        self.pdf_frame = ttk.LabelFrame(self, text="PDF Options")
-        self.pdf_frame.columnconfigure(1, weight=1)
-        ttk.Label(self.pdf_frame, text="Pages (e.g. 1-3,5):").grid(row=0, column=0, sticky="w", **padding)
-        self.pdf_pages_entry = ttk.Entry(self.pdf_frame, textvariable=self.pdf_pages_var, width=48)
-        self.pdf_pages_entry.grid(row=0, column=1, sticky="ew", **padding)
-        ttk.Label(self.pdf_frame, text="Page gap (mm):").grid(row=1, column=0, sticky="w", **padding)
-        self.pdf_gap_scale = tk.Scale(
-            self.pdf_frame,
-            from_=0,
-            to=50,
-            orient="horizontal",
-            resolution=1,
-            showvalue=False,
-            variable=self.pdf_gap_var,
-        )
-        self.pdf_gap_scale.grid(row=1, column=1, sticky="ew", **padding)
-        self.pdf_gap_value_label = ttk.Label(self.pdf_frame, textvariable=self.pdf_gap_var, width=4)
-        self.pdf_gap_value_label.grid(row=1, column=2, sticky="w", **padding)
-
-        self.action_frame = ttk.Frame(self)
-        self.action_frame.pack(fill="x", padx=10, pady=10)
-        self.print_button = ttk.Button(self.action_frame, text="Print", command=self.print_file)
-        self.retract_button = ttk.Button(self.action_frame, text="Retract")
-        self.feed_button = ttk.Button(self.action_frame, text="Feed")
-        self.feed_button.pack(side="left")
-        self.retract_button.pack(side="left", padx=(6, 0))
-        self.print_button.pack(side="right")
-        self.feed_button.bind("<ButtonPress-1>", lambda event: self._start_paper_motion("feed"))
-        self.feed_button.bind("<ButtonRelease-1>", self._stop_paper_motion)
-        self.feed_button.bind("<Leave>", self._stop_paper_motion)
-        self.retract_button.bind("<ButtonPress-1>", lambda event: self._start_paper_motion("retract"))
-        self.retract_button.bind("<ButtonRelease-1>", self._stop_paper_motion)
-        self.retract_button.bind("<Leave>", self._stop_paper_motion)
-
-        status_frame = ttk.Frame(self)
-        status_frame.pack(fill="x", padx=10, pady=10)
-        ttk.Label(status_frame, text="Status:").pack(side="left")
-        ttk.Label(status_frame, textvariable=self.status_var).pack(side="left", padx=6)
-
-        self._update_option_sections(self.file_var.get())
+        gui_widgets.build_ui(self)
 
     def _process_queue(self) -> None:
         while True:
@@ -312,67 +220,16 @@ class TiMiniPrintGUI(tk.Tk):
         self.reporter.error(key, detail=detail, exc=exc, **ctx)
 
     def scan(self) -> None:
-        self._queue_status(reporting.STATUS_SCAN_START)
-
-        def done(fut):
-            try:
-                devices, failures = fut.result()
-                filtered = self.resolver.filter_printer_devices(devices)
-                self.queue.put(("devices", filtered))
-                for failure in failures:
-                    if failure.transport == DeviceTransport.BLE:
-                        self._queue_warning(reporting.WARNING_SCAN_BLE_FAILED, detail=str(failure.error))
-                    else:
-                        self._queue_warning(reporting.WARNING_SCAN_CLASSIC_FAILED, detail=str(failure.error))
-                self._queue_status(reporting.STATUS_SCAN_DONE, count=len(filtered))
-            except Exception as exc:
-                self._queue_error(reporting.ERROR_SCAN_FAILED, detail=str(exc), exc=exc)
-
-        self.ble_loop.submit(self.backend.scan_with_failures(), callback=done)
+        gui_actions.scan(self)
 
     def connect(self) -> None:
-        label = self.device_var.get()
-        device = self.device_map.get(label)
-        if not device:
-            self._queue_error(reporting.ERROR_NO_DEVICE)
-            return
-        self._queue_status(reporting.STATUS_CONNECT_START)
-        self.queue.put(("connecting", True))
-
-        def done(fut):
-            try:
-                fut.result()
-                self._queue_status(reporting.STATUS_CONNECT_DONE)
-                self.queue.put(("connected", device))
-            except Exception as exc:
-                self._queue_error(reporting.ERROR_CONNECT_FAILED, detail=str(exc), exc=exc)
-                self.queue.put(("connecting", False))
-
-        self.ble_loop.submit(
-            self.backend.connect(device, pairing_hint=device.paired is False),
-            callback=done,
-        )
+        gui_actions.connect(self)
 
     def toggle_connection(self) -> None:
-        if self._connecting:
-            return
-        if self.connected_model:
-            self.disconnect()
-        else:
-            self.connect()
+        gui_actions.toggle_connection(self)
 
     def disconnect(self) -> None:
-        self._queue_status(reporting.STATUS_DISCONNECT_START)
-
-        def done(fut):
-            try:
-                fut.result()
-                self._queue_status(reporting.STATUS_DISCONNECT_DONE)
-                self.queue.put(("disconnected", None))
-            except Exception as exc:
-                self._queue_error(reporting.ERROR_DISCONNECT_FAILED, detail=str(exc), exc=exc)
-
-        self.ble_loop.submit(self.backend.disconnect(), callback=done)
+        gui_actions.disconnect(self)
 
     def browse(self) -> None:
         path = filedialog.askopenfilename(
@@ -436,127 +293,22 @@ class TiMiniPrintGUI(tk.Tk):
             self.minsize(min_width, req_height)
 
     def print_file(self) -> None:
-        from ..printing import PrintJobBuilder, PrintSettings
-
-        label = self.device_var.get()
-        device = self.device_map.get(label)
-        if not device:
-            self._queue_error(reporting.ERROR_NO_DEVICE)
-            return
-        path = self.file_var.get().strip()
-        if not path:
-            self._queue_error(reporting.ERROR_NO_FILE)
-            return
-        model = self.connected_model
-        if not model:
-            self._queue_error(reporting.ERROR_MODEL_NOT_DETECTED)
-            return
-        ext = os.path.splitext(path)[1].lower()
-        pdf_pages = None
-        pdf_page_gap_mm = 0
-        if ext == ".pdf":
-            pdf_pages = self.pdf_pages_var.get().strip() or None
-            pdf_page_gap_mm = int(self.pdf_gap_var.get())
-        settings = PrintSettings(
-            text_mode=self.text_mode_var.get(),
-            blackening=self.darkness_var.get(),
-            text_font=self.text_font_var.get().strip() or None,
-            text_columns=self.text_columns_var.get(),
-            text_wrap=self.text_wrap_var.get(),
-            trim_side_margins=self.trim_margins_var.get(),
-            trim_top_bottom_margins=self.trim_top_bottom_margins_var.get(),
-            pdf_pages=pdf_pages,
-            pdf_page_gap_mm=pdf_page_gap_mm,
-        )
-        builder = PrintJobBuilder(model, settings)
-
-        def done(fut):
-            try:
-                fut.result()
-                self._queue_status(reporting.STATUS_PRINT_SENT)
-            except Exception as exc:
-                self._queue_error(reporting.ERROR_PRINT_FAILED, detail=str(exc), exc=exc)
-
-        async def run() -> None:
-            if not self.backend.is_connected():
-                await self.backend.connect(device, pairing_hint=device.paired is False)
-            self._queue_status(reporting.STATUS_PRINTING)
-            data = builder.build_from_file(path)
-            await self.backend.write(data, model.img_mtu or 180, model.interval_ms or 4)
-
-        self._queue_status(reporting.STATUS_PRINTING)
-        self.ble_loop.submit(run(), callback=done)
+        gui_actions.print_file(self)
 
     def _start_paper_motion(self, action: str) -> None:
-        if action not in {"feed", "retract"}:
-            return
-        self._stop_paper_motion()
-        if action == "feed":
-            self._queue_status(reporting.STATUS_PAPER_FEED)
-        else:
-            self._queue_status(reporting.STATUS_PAPER_RETRACT)
-        self._paper_motion_action = action
-        self._send_paper_motion(action)
-        self._schedule_paper_motion()
+        gui_actions.start_paper_motion(self, action)
 
     def _schedule_paper_motion(self) -> None:
-        if not self._paper_motion_action:
-            return
-        self._paper_motion_job = self.after(PAPER_MOTION_INTERVAL_MS, self._paper_motion_tick)
+        gui_actions.schedule_paper_motion(self)
 
     def _paper_motion_tick(self) -> None:
-        if not self._paper_motion_action:
-            return
-        self._send_paper_motion(self._paper_motion_action)
-        self._schedule_paper_motion()
+        gui_actions.paper_motion_tick(self)
 
     def _stop_paper_motion(self, *_args) -> None:
-        self._paper_motion_action = None
-        if self._paper_motion_job is not None:
-            self.after_cancel(self._paper_motion_job)
-            self._paper_motion_job = None
+        gui_actions.stop_paper_motion(self, *_args)
 
     def _send_paper_motion(self, action: str) -> None:
-        if self._paper_motion_busy:
-            return
-        label = self.device_var.get()
-        device = self.device_map.get(label)
-        if not device:
-            self._queue_error(reporting.ERROR_NO_DEVICE)
-            self._stop_paper_motion()
-            return
-        model = self.connected_model
-        if not model:
-            self._queue_error(reporting.ERROR_MODEL_NOT_DETECTED)
-            self._stop_paper_motion()
-            return
-
-        from ..protocol import advance_paper_cmd, retract_paper_cmd
-
-        if action == "feed":
-            data = advance_paper_cmd(model.dev_dpi, model.new_format)
-        else:
-            data = retract_paper_cmd(model.dev_dpi, model.new_format)
-        self._paper_motion_busy = True
-
-        async def run() -> None:
-            if not self.backend.is_connected():
-                await self.backend.connect(device, pairing_hint=device.paired is False)
-            if action == "feed":
-                self._queue_status(reporting.STATUS_PAPER_FEED)
-            else:
-                self._queue_status(reporting.STATUS_PAPER_RETRACT)
-            await self.backend.write(data, model.img_mtu or 180, model.interval_ms or 4)
-
-        def done(fut):
-            self._paper_motion_busy = False
-            try:
-                fut.result()
-            except Exception as exc:
-                self._queue_error(reporting.ERROR_PAPER_MOTION_FAILED, detail=str(exc), exc=exc)
-                self._stop_paper_motion()
-
-        self.ble_loop.submit(run(), callback=done)
+        gui_actions.send_paper_motion(self, action)
 
     def _set_connected_state(self, connected: bool, device=None) -> None:
         self._connecting = False
@@ -627,12 +379,7 @@ class TiMiniPrintGUI(tk.Tk):
         self._stop_paper_motion()
 
     def _configure_text_columns(self, model) -> None:
-        width = self._normalized_width(model.width)
-        default_columns = TextConverter.default_columns_for_width(width)
-        min_columns = max(5, int(round(default_columns * 0.5)))
-        max_columns = max(min_columns + 1, int(round(default_columns * 1.5)))
-        self.text_columns_scale.configure(from_=min_columns, to=max_columns)
-        self.text_columns_var.set(default_columns)
+        gui_actions.configure_text_columns_for_model(self, model)
 
     @staticmethod
     def _normalized_width(width: int) -> int:
