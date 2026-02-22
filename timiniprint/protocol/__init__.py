@@ -10,8 +10,17 @@ from .commands import (
     print_mode_cmd,
     retract_paper_cmd,
 )
-from .encoding import build_line_packets, encode_run, pack_line, rle_encode_line
-from .job import build_job, build_job_from_raster, build_print_payload, build_print_payload_from_raster
+from .encoding import build_line_packets, encode_run, iter_line_packets, pack_line, rle_encode_line
+from .job import (
+    build_job,
+    build_job_from_raster,
+    build_print_payload,
+    build_print_payload_from_raster,
+    iter_job,
+    iter_job_from_raster,
+    iter_print_payload,
+    iter_print_payload_from_raster,
+)
 from .types import Raster
 
 __all__ = [
@@ -19,8 +28,13 @@ __all__ = [
     "build_job",
     "build_job_from_raster",
     "build_line_packets",
+    "iter_line_packets",
     "build_print_payload",
     "build_print_payload_from_raster",
+    "iter_print_payload",
+    "iter_print_payload_from_raster",
+    "iter_job",
+    "iter_job_from_raster",
     "advance_paper_cmd",
     "crc8_value",
     "dev_state_cmd",
