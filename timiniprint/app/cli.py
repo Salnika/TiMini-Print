@@ -5,14 +5,23 @@ import asyncio
 import os
 import sys
 import tempfile
-from typing import Optional
+from typing import Iterable, Iterator, Optional
 
 from ..devices import DeviceResolver, PrinterModel, PrinterModelRegistry
 from ..transport.bluetooth import SppBackend
 from ..transport.bluetooth.types import DeviceTransport
-from ..transport.serial import SerialTransport
+from ..transport.serial import SERIAL_BAUD_RATE, SerialTransport
 from .diagnostics import emit_startup_warnings
 from .. import reporting
+
+DEFAULT_TRANSFER_CHUNK_SIZE = 180
+DEFAULT_TRANSFER_INTERVAL_MS = 4
+MIN_SERIAL_BAUD = 1200
+MAX_SERIAL_BAUD = 3000000
+MIN_SERIAL_CHUNK_SIZE = 1
+MAX_SERIAL_CHUNK_SIZE = 65535
+MIN_SERIAL_INTERVAL_MS = 0
+MAX_SERIAL_INTERVAL_MS = 60000
 
 
 def parse_args() -> argparse.Namespace:
@@ -22,9 +31,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("path", nargs="?", help="File to print (.png/.jpg/.pdf/.txt)")
     parser.add_argument("--bluetooth", help="Bluetooth name or address (default: first supported printer)")
     parser.add_argument("--serial", metavar="PATH", help="Serial port path to bypass Bluetooth (e.g. /dev/rfcomm0)")
+    parser.add_argument("--baud", type=int, metavar="N", help=f"Serial baud rate for --serial (default: {SERIAL_BAUD_RATE})")
+    parser.add_argument("--chunk-size", type=int, metavar="N", help="Serial chunk size override for --serial (default: model img_mtu)")
+    parser.add_argument("--interval-ms", type=int, metavar="N", help="Serial inter-chunk delay in ms for --serial (default: model interval_ms)")
     parser.add_argument("--model", help="Printer model number (required for --serial)")
     parser.add_argument("--scan", action="store_true", help="List nearby supported printers and exit")
     parser.add_argument("--list-models", action="store_true", help="List known printer models and exit")
+    parser.add_argument("--debug", action="store_true", help="Print debug diagnostics in CLI mode")
     parser.add_argument("--text", metavar="TEXT", help="Print raw text instead of a file path")
     parser.add_argument("--text-font", metavar="PATH", help="Path to a .ttf/.otf font used for text rendering (default: monospace bold)")
     parser.add_argument("--text-columns", type=int, metavar="N", help="Target number of characters per line for text rendering")
@@ -92,6 +105,20 @@ def launch_gui() -> int:
     return 0
 
 
+class _CountingStream:
+    def __init__(self, chunks: Iterable[bytes]) -> None:
+        self._iterator = iter(chunks)
+        self.total_bytes = 0
+
+    def __iter__(self) -> "_CountingStream":
+        return self
+
+    def __next__(self) -> bytes:
+        chunk = next(self._iterator)
+        self.total_bytes += len(chunk)
+        return chunk
+
+
 def build_print_data(
     model: PrinterModel,
     path: Optional[str],
@@ -106,6 +133,38 @@ def build_print_data(
     pdf_pages: Optional[str] = None,
     pdf_page_gap_mm: int = 5,
 ) -> bytes:
+    return b"".join(
+        iter_print_data(
+            model,
+            path,
+            text_mode,
+            blackening,
+            text_input,
+            text_font,
+            text_columns,
+            text_wrap,
+            trim_side_margins,
+            trim_top_bottom_margins,
+            pdf_pages,
+            pdf_page_gap_mm,
+        )
+    )
+
+
+def iter_print_data(
+    model: PrinterModel,
+    path: Optional[str],
+    text_mode: Optional[bool] = None,
+    blackening: Optional[int] = None,
+    text_input: Optional[str] = None,
+    text_font: Optional[str] = None,
+    text_columns: Optional[int] = None,
+    text_wrap: bool = True,
+    trim_side_margins: bool = True,
+    trim_top_bottom_margins: bool = True,
+    pdf_pages: Optional[str] = None,
+    pdf_page_gap_mm: int = 5,
+) -> Iterator[bytes]:
     from ..printing import PrintJobBuilder, PrintSettings
 
     settings = PrintSettings(
@@ -124,13 +183,17 @@ def build_print_data(
     if text_input is None:
         if not path:
             raise RuntimeError("Missing file path")
-        return builder.build_from_file(path)
+        return builder.iter_from_file(path)
+    return _iter_text_input_data(builder, text_input)
+
+
+def _iter_text_input_data(builder, text_input: str) -> Iterator[bytes]:
     temp_path = None
     try:
         with tempfile.NamedTemporaryFile("w", suffix=".txt", encoding="utf-8", delete=False) as handle:
             handle.write(text_input)
             temp_path = handle.name
-        return builder.build_from_file(temp_path)
+        yield from builder.iter_from_file(temp_path)
     finally:
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
@@ -212,6 +275,78 @@ def _resolve_paper_motion_action(args: argparse.Namespace) -> Optional[str]:
     return None
 
 
+def _validate_int_range(label: str, value: int, min_value: int, max_value: int) -> int:
+    if value < min_value or value > max_value:
+        raise ValueError(f"{label} must be between {min_value} and {max_value}")
+    return value
+
+
+def _validate_serial_options(args: argparse.Namespace) -> None:
+    uses_serial_overrides = any(
+        value is not None for value in (args.baud, args.chunk_size, args.interval_ms)
+    )
+    if uses_serial_overrides and not args.serial:
+        raise ValueError("--baud, --chunk-size and --interval-ms require --serial")
+    if args.baud is not None:
+        _validate_int_range("Serial baud", args.baud, MIN_SERIAL_BAUD, MAX_SERIAL_BAUD)
+    if args.chunk_size is not None:
+        _validate_int_range(
+            "Serial chunk size",
+            args.chunk_size,
+            MIN_SERIAL_CHUNK_SIZE,
+            MAX_SERIAL_CHUNK_SIZE,
+        )
+    if args.interval_ms is not None:
+        _validate_int_range(
+            "Serial interval",
+            args.interval_ms,
+            MIN_SERIAL_INTERVAL_MS,
+            MAX_SERIAL_INTERVAL_MS,
+        )
+
+
+def _resolve_bluetooth_chunk_size(model: PrinterModel) -> int:
+    return model.img_mtu or DEFAULT_TRANSFER_CHUNK_SIZE
+
+
+def _resolve_bluetooth_interval_ms(model: PrinterModel) -> int:
+    return model.interval_ms or DEFAULT_TRANSFER_INTERVAL_MS
+
+
+def _resolve_serial_baud(args: argparse.Namespace) -> int:
+    if args.baud is None:
+        return SERIAL_BAUD_RATE
+    return _validate_int_range("Serial baud", args.baud, MIN_SERIAL_BAUD, MAX_SERIAL_BAUD)
+
+
+def _resolve_serial_chunk_size(args: argparse.Namespace, model: PrinterModel) -> int:
+    if args.chunk_size is None:
+        return model.img_mtu or DEFAULT_TRANSFER_CHUNK_SIZE
+    return _validate_int_range(
+        "Serial chunk size",
+        args.chunk_size,
+        MIN_SERIAL_CHUNK_SIZE,
+        MAX_SERIAL_CHUNK_SIZE,
+    )
+
+
+def _resolve_serial_interval_ms(args: argparse.Namespace, model: PrinterModel) -> int:
+    if args.interval_ms is None:
+        return model.interval_ms or DEFAULT_TRANSFER_INTERVAL_MS
+    return _validate_int_range(
+        "Serial interval",
+        args.interval_ms,
+        MIN_SERIAL_INTERVAL_MS,
+        MAX_SERIAL_INTERVAL_MS,
+    )
+
+
+def _debug_log(args: argparse.Namespace, message: str) -> None:
+    if not args.debug:
+        return
+    print(f"[debug] {message}", file=sys.stderr)
+
+
 def _warn_alias_usage(match, device, reporter: reporting.Reporter) -> None:
     if not match.used_alias:
         return
@@ -240,7 +375,51 @@ def print_bluetooth(
         match = resolver.resolve_model_with_origin(device.name or "", args.model, device.address)
         _warn_alias_usage(match, device, reporter)
         model = match.model
-        data = build_print_data(
+        chunk_size = _resolve_bluetooth_chunk_size(model)
+        interval_ms = _resolve_bluetooth_interval_ms(model)
+        data_stream = _CountingStream(
+            iter_print_data(
+                model,
+                args.path,
+                _resolve_text_mode(args),
+                _resolve_blackening(args),
+                _resolve_text_input(args),
+                _resolve_text_font(args),
+                _resolve_text_columns(args),
+                _resolve_text_wrap(args),
+                _resolve_trim_side_margins(args),
+                _resolve_trim_top_bottom_margins(args),
+                _resolve_pdf_pages(args),
+                _resolve_pdf_page_gap(args),
+            )
+        )
+        _debug_log(args, f"model={model.model_no}")
+        _debug_log(args, f"transport=bluetooth/{device.transport.value} address={device.address}")
+        _debug_log(
+            args,
+            f"chunk_size={chunk_size} interval_ms={interval_ms} baud=n/a payload_bytes=streaming",
+        )
+        backend = SppBackend(reporter=reporter)
+        await backend.connect(device, pairing_hint=device.paired is False)
+        try:
+            await backend.write_iter(data_stream, chunk_size, interval_ms)
+        finally:
+            await backend.disconnect()
+        _debug_log(args, f"payload_bytes_sent={data_stream.total_bytes}")
+
+    asyncio.run(run())
+    return 0
+
+
+def print_serial(args: argparse.Namespace) -> int:
+    registry = PrinterModelRegistry.load()
+    resolver = DeviceResolver(registry)
+    model = resolver.require_model(args.model)
+    baud_rate = _resolve_serial_baud(args)
+    chunk_size = _resolve_serial_chunk_size(args, model)
+    interval_ms = _resolve_serial_interval_ms(args, model)
+    data_stream = _CountingStream(
+        iter_print_data(
             model,
             args.path,
             _resolve_text_mode(args),
@@ -254,39 +433,20 @@ def print_bluetooth(
             _resolve_pdf_pages(args),
             _resolve_pdf_page_gap(args),
         )
-        backend = SppBackend(reporter=reporter)
-        await backend.connect(device, pairing_hint=device.paired is False)
-        await backend.write(data, model.img_mtu or 180, model.interval_ms or 4)
-        await backend.disconnect()
-
-    asyncio.run(run())
-    return 0
-
-
-def print_serial(args: argparse.Namespace) -> int:
-    registry = PrinterModelRegistry.load()
-    resolver = DeviceResolver(registry)
-    model = resolver.require_model(args.model)
-    data = build_print_data(
-        model,
-        args.path,
-        _resolve_text_mode(args),
-        _resolve_blackening(args),
-        _resolve_text_input(args),
-        _resolve_text_font(args),
-        _resolve_text_columns(args),
-        _resolve_text_wrap(args),
-        _resolve_trim_side_margins(args),
-        _resolve_trim_top_bottom_margins(args),
-        _resolve_pdf_pages(args),
-        _resolve_pdf_page_gap(args),
+    )
+    _debug_log(args, f"model={model.model_no}")
+    _debug_log(args, f"transport=serial path={args.serial}")
+    _debug_log(
+        args,
+        f"chunk_size={chunk_size} interval_ms={interval_ms} baud={baud_rate} payload_bytes=streaming",
     )
 
     async def run() -> None:
-        transport = SerialTransport(args.serial)
-        await transport.write(data, model.img_mtu or 180, model.interval_ms or 4)
+        transport = SerialTransport(args.serial, baud_rate=baud_rate)
+        await transport.write_iter(data_stream, chunk_size, interval_ms)
 
     asyncio.run(run())
+    _debug_log(args, f"payload_bytes_sent={data_stream.total_bytes}")
     return 0
 
 
@@ -303,10 +463,18 @@ def paper_motion_bluetooth(
         match = resolver.resolve_model_with_origin(device.name or "", args.model, device.address)
         _warn_alias_usage(match, device, reporter)
         model = match.model
+        chunk_size = _resolve_bluetooth_chunk_size(model)
+        interval_ms = _resolve_bluetooth_interval_ms(model)
         data = build_paper_motion_data(model, action)
+        _debug_log(args, f"model={model.model_no}")
+        _debug_log(args, f"transport=bluetooth/{device.transport.value} address={device.address}")
+        _debug_log(
+            args,
+            f"chunk_size={chunk_size} interval_ms={interval_ms} baud=n/a payload_bytes={len(data)}",
+        )
         backend = SppBackend(reporter=reporter)
         await backend.connect(device, pairing_hint=device.paired is False)
-        await backend.write(data, model.img_mtu or 180, model.interval_ms or 4)
+        await backend.write(data, chunk_size, interval_ms)
         await backend.disconnect()
 
     asyncio.run(run())
@@ -317,11 +485,20 @@ def paper_motion_serial(args: argparse.Namespace, action: str) -> int:
     registry = PrinterModelRegistry.load()
     resolver = DeviceResolver(registry)
     model = resolver.require_model(args.model)
+    baud_rate = _resolve_serial_baud(args)
+    chunk_size = _resolve_serial_chunk_size(args, model)
+    interval_ms = _resolve_serial_interval_ms(args, model)
     data = build_paper_motion_data(model, action)
+    _debug_log(args, f"model={model.model_no}")
+    _debug_log(args, f"transport=serial path={args.serial}")
+    _debug_log(
+        args,
+        f"chunk_size={chunk_size} interval_ms={interval_ms} baud={baud_rate} payload_bytes={len(data)}",
+    )
 
     async def run() -> None:
-        transport = SerialTransport(args.serial)
-        await transport.write(data, model.img_mtu or 180, model.interval_ms or 4)
+        transport = SerialTransport(args.serial, baud_rate=baud_rate)
+        await transport.write(data, chunk_size, interval_ms)
 
     asyncio.run(run())
     return 0
@@ -333,6 +510,11 @@ def main() -> int:
     if len(sys.argv) == 1:
         return launch_gui()
     args = parse_args()
+    try:
+        _validate_serial_options(args)
+    except ValueError as exc:
+        reporter.error(detail=str(exc), exc=exc)
+        return 2
     if args.list_models:
         return list_models()
     if args.scan:
