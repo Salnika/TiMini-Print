@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Set
 from .base import Page, PageConverter
 from .image import ImageConverter
 from .pdf import PdfConverter
+from .receipt import ReceiptConverter
 from .text import TextConverter
 
 SUPPORTED_EXTENSIONS: Set[str] = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".pdf", ".txt"}
@@ -22,6 +23,8 @@ class PageLoader:
         trim_top_bottom_margins: bool = True,
         pdf_pages: Optional[str] = None,
         pdf_page_gap_px: int = 0,
+        receipt: bool = False,
+        line_spacing: Optional[int] = None,
     ) -> None:
         if converters is None:
             converters = {}
@@ -37,11 +40,19 @@ class PageLoader:
                 trim_side_margins=trim_side_margins,
                 trim_top_bottom_margins=trim_top_bottom_margins,
             )
-            converters[".txt"] = TextConverter(
-                font_path=text_font,
-                columns=text_columns,
-                wrap_lines=text_wrap,
-            )
+            if receipt:
+                converters[".txt"] = ReceiptConverter(
+                    font_path=text_font,
+                    columns=text_columns,
+                    wrap_lines=text_wrap,
+                    line_spacing=line_spacing,
+                )
+            else:
+                converters[".txt"] = TextConverter(
+                    font_path=text_font,
+                    columns=text_columns,
+                    wrap_lines=text_wrap,
+                )
         self._converters = converters
 
     @property
@@ -60,4 +71,4 @@ def load_pages(path: str, width: int) -> List[Page]:
     return PageLoader().load(path, width)
 
 
-__all__ = ["Page", "PageLoader", "SUPPORTED_EXTENSIONS", "load_pages"]
+__all__ = ["Page", "PageLoader", "ReceiptConverter", "SUPPORTED_EXTENSIONS", "load_pages"]

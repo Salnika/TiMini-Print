@@ -121,6 +121,29 @@ class PrinterModelRegistryIntegrityTests(unittest.TestCase):
         with self.assertRaises(PrinterModelLookupConflictError):
             registry.get("x6h")
 
+    def test_detection_uses_exact_case_for_case_variant_head_names(self) -> None:
+        registry, _ = self._load_registry(
+            [
+                make_model("X6H", "X6H-", interval_ms=4),
+                make_model("X6h", "X6h-", interval_ms=9),
+            ]
+        )
+
+        self.assertEqual(registry.detect_with_origin("X6h-AF97").model.model_no, "X6h")
+        self.assertEqual(registry.detect_with_origin("X6H-0A1B").model.model_no, "X6H")
+        with warnings.catch_warnings(record=True) as captured:
+            warnings.simplefilter("always")
+            self.assertIsNone(registry.detect_from_device_name("x6h-0000"))
+        self.assertTrue(any("Ambiguous head_name" in str(item.message) for item in captured))
+
+    def test_bundled_registry_detects_x6h_variants(self) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            registry = PrinterModelRegistry.load()
+
+        self.assertEqual(registry.detect_from_device_name("X6h-AF97").model_no, "X6h")
+        self.assertEqual(registry.detect_from_device_name("X6H-0A1B").model_no, "X6H")
+
     def test_detect_from_device_name_returns_none_on_ambiguous_match(self) -> None:
         registry, _ = self._load_registry(
             [

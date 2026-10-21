@@ -347,9 +347,9 @@ class PrinterModelRegistry:
         name_lower = name.lower().strip()
         head_name_key = self._best_prefix_key(name_lower, self._models_by_head_name)
         if head_name_key is not None:
-            model = self._lookup_key(
+            model = self._lookup_detected_key(
                 key_name="head_name",
-                requested_value=name,
+                device_name=name,
                 key=head_name_key,
                 index=self._models_by_head_name,
                 ambiguous=self._ambiguous_head_name,
@@ -358,9 +358,9 @@ class PrinterModelRegistry:
                 return PrinterModelMatch(model=model, source=PrinterModelMatchSource.HEAD_NAME)
         model_no_key = self._best_prefix_key(name_lower, self._models_by_model_no)
         if model_no_key is not None:
-            model = self._lookup_key(
+            model = self._lookup_detected_key(
                 key_name="model_no",
-                requested_value=name,
+                device_name=name,
                 key=model_no_key,
                 index=self._models_by_model_no,
                 ambiguous=self._ambiguous_model_no,
@@ -368,6 +368,33 @@ class PrinterModelRegistry:
             if model:
                 return PrinterModelMatch(model=model, source=PrinterModelMatchSource.MODEL_NO)
         return self._detect_from_alias(name, address)
+
+    def _lookup_detected_key(
+        self,
+        key_name: str,
+        device_name: str,
+        key: str,
+        index: Dict[str, List[PrinterModel]],
+        ambiguous: Dict[str, List[PrinterModel]],
+    ) -> Optional[PrinterModel]:
+        if key in ambiguous:
+            # Case variants such as "X6H-" and "X6h-" are distinct printers with their
+            # own profiles: the exact-case prefix of the advertised name selects one.
+            stripped_name = device_name.strip()
+            exact = [
+                model
+                for model in index[key]
+                if stripped_name.startswith((getattr(model, key_name, "") or "").strip())
+            ]
+            if exact and not self._entries_are_ambiguous(exact):
+                return exact[0]
+        return self._lookup_key(
+            key_name=key_name,
+            requested_value=device_name,
+            key=key,
+            index=index,
+            ambiguous=ambiguous,
+        )
 
     def _detect_from_alias(self, name: str, address: Optional[str]) -> Optional[PrinterModelMatch]:
         alias_match = self._aliases.resolve(name, address)

@@ -35,6 +35,7 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 
 - Print via serial with explicit transport tuning:
   python3 timiniprint.py --serial /dev/rfcomm0 --model A200 --baud 115200 --chunk-size 256 --interval-ms 2 /path/to/file.pdf
+  python3 timiniprint.py --serial /dev/rfcomm0 --model X6H --serial-open-delay-ms 250 --rtscts --text "Hello"
 
 - Print raw text without creating a file:
   python3 timiniprint.py --text "Hello from CLI"
@@ -54,9 +55,60 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 - For `--serial`, you must pass `--model` (see `--list-models`)
 - For Bluetooth printing, you can pass `--model` to override auto-detection
 - `--baud`, `--chunk-size`, and `--interval-ms` are serial-only options
+- `--serial-open-delay-ms`, `--rtscts`, `--xonxoff`, and `--dsrdtr` are serial-only options for printers that need a wake-up delay or flow control
 - Paper-saving defaults are enabled: PDF page gap defaults to `0` mm and end-of-job feed padding defaults to `0` (use `--feed-padding` to add trailing margin if needed)
-- `--debug` prints model, transport/path, transfer settings, and payload size to stderr
-- If a model has ambiguous case-insensitive duplicates (example: `X6H`/`X6h`), use exact-case model values from `--list-models`.
+- `--debug` prints model, transport/path, transfer settings, payload size, and messages received from the printer (flow control, status replies) to stderr
+- If a model has ambiguous case-insensitive duplicates (example: `X6H`/`X6h`), use exact-case model values from `--list-models`. Bluetooth name detection already uses the exact case of the advertised name (example: `X6h-AF97` uses the `X6h` profile)
+- With `--bluetooth NAME --model MODEL`, a device whose name is not recognized can still be selected
+- Data is sent in MTU-sized writes (`img_mtu` of the model), and the serial and BLE transports pause whenever the printer asks them to (flow-control messages)
+
+## Fast repeated printing (config + print server)
+- Save your printer once. `--setup` picks a serial port named after a known printer or scans Bluetooth (Bluetooth LE only on macOS, whose `/dev/cu.<printer>` ports do not reach these printers), and also saves the options you pass:
+  python3 timiniprint.py --setup --darkness 4
+- Keep the printer connection open between jobs:
+  python3 timiniprint.py --serve
+- Print as usual: when a print server runs for the same printer, the CLI hands the job to it instead of connecting again:
+  python3 timiniprint.py --text "Hello"
+- Other local tools can use the server too:
+  curl --data-binary @ticket.txt -H "Content-Type: text/plain" http://127.0.0.1:8765/print
+  curl --data-binary @ticket.pdf "http://127.0.0.1:8765/print?filename=ticket.pdf&darkness=4"
+
+### Notes
+- The config file (`~/.config/timiniprint/config.json`, or `--config PATH`, or the `TIMINIPRINT_CONFIG` variable) holds default values for CLI options, with the same names (`serial`, `bluetooth`, `model`, `darkness`, `text_columns`, `server_port`, `idle_timeout`, ...). Options given on the command line win
+- The server closes the printer connection after `--idle-timeout` seconds without jobs (default 600, `0` keeps it open) and reopens it for the next job; a stale connection is reopened and the job sent again
+- While the server holds a serial port, print through it (or stop it) rather than with `--no-server`
+- Details, HTTP API and starting the server at login on macOS: [docs/print-server.md](docs/print-server.md)
+
+## Receipts (`--receipt`)
+`--receipt` lays text out as a receipt with a light markup, a bold sans-serif font (Helvetica Bold on macOS, Liberation Sans or DejaVu Sans Bold on Linux, Arial Bold on Windows) and compact lines. Save it as a default with `--setup --receipt`.
+
+| Line | Result |
+| --- | --- |
+| `# CAFÉ DU COIN` | Title: centered, double size |
+| `^ 12 rue de la Paix` | Centered |
+| `> Ticket n°123` | Right-aligned |
+| `2 x Café \| 3,00 €` | Label on the left, value on the right (split at the last `\|`; a long label wraps under it) |
+| `**TOTAL TTC \| 25,00 €**` | Larger text, also with `^` and `>` |
+| `---` / `===` | Thin / thick rule |
+| blank line | Half-height gap |
+| `\# texte` | Printed as is (no markup) |
+
+- Example: [docs/examples/ticket.txt](docs/examples/ticket.txt)
+  python3 timiniprint.py --receipt docs/examples/ticket.txt
+- Read the job from standard input with `-` (text, or a PDF/PNG/JPEG/GIF file):
+  python3 timiniprint.py --receipt - < ticket.txt
+- Check the result without paper (PNG of the page as printed, needs `--model` or the config):
+  python3 timiniprint.py --receipt --preview ticket.png docs/examples/ticket.txt
+- `--line-spacing PX` sets the gap between lines (default 2); `--text-columns N` sets how many digits fit on a line (default 35 on 58 mm paper)
+- The font is proportional: align columns with `|`, not with spaces. Without `--receipt`, text keeps the monospace layout
+- `--text-font` also takes a face inside a font collection: `/System/Library/Fonts/Helvetica.ttc#1`
+
+### Tuning print speed
+- `--print-speed N` (1-255) and `--energy N` (1-65535) override the speed and heating energy of the model profile (X6h: speed 10, energy 8000 for text). Less energy heats each line for less time: lighter, possibly faster
+- Over Bluetooth LE the printer answers the state query that ends every job once it gets there: with `--debug`, the CLI and the print server report `printer done after N s`, and the server answers a job when the printer is done
+- Compare a few values, then keep the best: `python3 timiniprint.py --setup --print-speed N --energy N`
+- Measured on an X6h (5 cm receipt): energy is what matters, the speed value barely does. Energy 8000 takes 8 s, energy 3000 with `--darkness 5` takes 3.4 s, and around 2000 the paper scrolls with almost nothing visible. Lighter prints may also fade sooner
+- Restart a running print server after changing the config: requests without options (curl, Shortcuts) use the values it read at startup
 
 ## Tooling
 - Regenerate model data from a decompiled `PrintModelUtils.java` source:
@@ -81,7 +133,8 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 ## Supported formats
 - Images: .png .jpg .jpeg .gif .bmp
 - PDF: prints all pages
-- Text: .txt (monospace bold, word-wrapped by default)
+- Text: .txt (monospace bold, word-wrapped by default; receipt layout with `--receipt`)
+- Standard input: `-` (text, PDF or image)
 
 ## Notes
 - Theoretically, I support Windows, macOS, and Linux, but I test builds only on Ubuntu-like systems—if you need to run this elsewhere, please report issues or submit a fix :P

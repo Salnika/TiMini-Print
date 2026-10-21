@@ -26,23 +26,30 @@ class DeviceResolver:
         self,
         name_or_address: Optional[str],
         transport: Optional[DeviceTransport] = None,
+        model_no: Optional[str] = None,
     ) -> DeviceInfo:
         if transport == DeviceTransport.CLASSIC:
-            devices, _ = await SppBackend.scan_with_failures(include_classic=True, include_ble=False)
+            all_devices, _ = await SppBackend.scan_with_failures(include_classic=True, include_ble=False)
         elif transport == DeviceTransport.BLE:
-            devices, _ = await SppBackend.scan_with_failures(include_classic=False, include_ble=True)
+            all_devices, _ = await SppBackend.scan_with_failures(include_classic=False, include_ble=True)
         else:
-            devices = await SppBackend.scan()
-        devices = self.filter_printer_devices(devices)
+            all_devices = await SppBackend.scan()
         if transport is None:
-            devices = self._sort_devices(devices)
-        if not devices:
-            raise RuntimeError("No supported printers found")
+            all_devices = self._sort_devices(all_devices)
+        devices = self.filter_printer_devices(all_devices)
         if name_or_address:
             device = self._select_device(devices, name_or_address)
-            if not device:
+            if device is None and model_no:
+                # A forced model means the user knows this printer, even when its
+                # advertised name is not in the registry.
+                device = self._select_device(all_devices, name_or_address)
+            if device is not None:
+                return device
+            if devices or model_no:
                 raise RuntimeError(f"No device matches '{name_or_address}'")
-            return device
+            raise RuntimeError("No supported printers found")
+        if not devices:
+            raise RuntimeError("No supported printers found")
         return devices[0]
 
     def resolve_model(

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Iterator, Optional
+from typing import Iterator, List, Optional
+
+from PIL import Image
 
 from ..protocol import iter_job
 from ..rendering.converters import Page, PageLoader
@@ -30,6 +32,11 @@ class PrintSettings:
     trim_top_bottom_margins: bool = True
     pdf_pages: Optional[str] = None
     pdf_page_gap_mm: int = 0
+    receipt: bool = False
+    line_spacing: Optional[int] = None
+    # Overrides of the model profile (text and image modes alike).
+    print_speed: Optional[int] = None
+    energy: Optional[int] = None
 
 
 class PrintJobBuilder:
@@ -50,10 +57,24 @@ class PrintJobBuilder:
             trim_top_bottom_margins=self.settings.trim_top_bottom_margins,
             pdf_pages=self.settings.pdf_pages,
             pdf_page_gap_px=pdf_page_gap_px,
+            receipt=self.settings.receipt,
+            line_spacing=self.settings.line_spacing,
         )
 
     def build_from_file(self, path: str) -> bytes:
         return b"".join(self.iter_from_file(path))
+
+    def render_pages(self, path: str) -> List[Image.Image]:
+        """Pages exactly as they would print: black and white, at the printer width."""
+        self._validate_input_path(path)
+        width = self._normalized_width(self.model.width)
+        images = []
+        for page in self.page_loader.load(path, width):
+            pixels = image_to_bw_pixels(page.image, dither=self._use_dither(page))
+            image = Image.new("1", (width, len(pixels) // width))
+            image.putdata([0 if pixel else 255 for pixel in pixels])
+            images.append(image)
+        return images
 
     def iter_from_file(self, path: str) -> Iterator[bytes]:
         self._validate_input_path(path)
@@ -62,7 +83,7 @@ class PrintJobBuilder:
         for page in pages:
             is_text = self._select_text_mode(page)
             pixels = image_to_bw_pixels(page.image, dither=self._use_dither(page))
-            speed = self.model.text_print_speed if is_text else self.model.img_print_speed
+            speed = self._select_speed(is_text)
             energy = self._select_energy(is_text)
             yield from iter_job(
                 pixels,
@@ -96,7 +117,14 @@ class PrintJobBuilder:
             return self.settings.text_mode
         return page.is_text
 
+    def _select_speed(self, is_text: bool) -> int:
+        if self.settings.print_speed is not None:
+            return self.settings.print_speed
+        return self.model.text_print_speed if is_text else self.model.img_print_speed
+
     def _select_energy(self, is_text: bool) -> int:
+        if self.settings.energy is not None:
+            return self.settings.energy
         if is_text:
             return self.model.text_energy or DEFAULT_TEXT_ENERGY
         return self.model.moderation_energy or DEFAULT_IMAGE_ENERGY

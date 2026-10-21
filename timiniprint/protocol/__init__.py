@@ -21,6 +21,7 @@ from .job import (
     iter_print_payload,
     iter_print_payload_from_raster,
 )
+from .responses import PrinterMessage, PrinterMessageParser
 from .types import Raster
 
 __all__ = [
@@ -45,6 +46,8 @@ __all__ = [
     "pack_line",
     "paper_cmd",
     "print_mode_cmd",
+    "PrinterMessage",
+    "PrinterMessageParser",
     "Raster",
     "retract_paper_cmd",
     "rle_encode_line",

@@ -12,8 +12,26 @@
   - `timiniprint/app/gui_actions.py`
   - `timiniprint/app/gui_widgets.py`
   - `timiniprint/app/gui_state.py`
+- Printer flow control: serial and BLE transports read what the printer sends back and hold writes while it asks to pause (`0xAE` messages), failing with a clear error after 30 s.
+- `--debug` logs every message received from the printer.
+- Config file of CLI option defaults (`~/.config/timiniprint/config.json`, `--config PATH` or `TIMINIPRINT_CONFIG`); `--setup` detects the printer (serial port named after it first, then Bluetooth; Bluetooth LE only on macOS, where writes to the `/dev/cu.<printer>` ports never reach the printer) and saves it with the options given.
+- Print server: `--serve` keeps the printer connection open between jobs, runs jobs in order, closes the connection after `--idle-timeout` and reopens it on demand, and takes jobs over a local HTTP API (`/print`, `/feed`, `/retract`, `/status`). The CLI hands jobs to a running server for the same printer (`--no-server` to bypass). See `docs/print-server.md`.
+- `SerialTransport.connect()` / `disconnect()` keep the port open across writes.
+- Receipt mode `--receipt`: line markup (`# title`, `^ centered`, `> right`, `label | value`, `**larger**`, `---`/`===` rules, `\` escape), bold sans-serif font (system Helvetica Bold on macOS, found by name in `Helvetica.ttc`), compact rows packed to the ink height with `--line-spacing` (default 2 px), half-height blank lines and no trailing blank lines. 23% less paper than plain text on the benchmark receipt. Example in `docs/examples/ticket.txt`.
+- `-` as the file path reads the job from standard input (text, or a PDF/PNG/JPEG/GIF detected from its first bytes).
+- `--preview PNG` saves the page as it would print, without a printer.
+- `--text-font PATH#INDEX` selects a face inside a font collection (`.ttc`).
+- `--print-speed` and `--energy` override the model's speed and heating energy (also config keys and print server options).
+- End of job: over Bluetooth LE the CLI and the print server wait for the printer to answer the job's final state query (0xA3) before disconnecting or answering, and report `printer done after N s`. The server stops waiting for printers that never answer.
+- `tools/bench_receipt.py` (render/encode/pacing benchmark), `tools/fake_printer.py` (end-to-end CLI run, direct or through the print server, against an emulated serial printer) and `tools/probe_x6h.py` (non-printing BLE/serial probe).
 
 ### Changed
+- Transports coalesce protocol packets into MTU-sized writes again (the streaming pipeline wrote one packet per write, each followed by the inter-chunk delay): 431 → 67 writes for a 5 cm receipt.
+- BLE writes go to the printer data characteristic (`AE01`) without response when flow control is available, sized to the negotiated MTU, without the fixed 20-byte / 50 ms pacing; on macOS they wait for CoreBluetooth's write queue, and a lost link raises an error instead of silently dropping the data (so the print server reconnects).
+- Bluetooth name detection resolves case-variant models (`X6H-` vs `X6h-`) from the exact case of the advertised name instead of filtering the printer out.
+- `--bluetooth NAME --model MODEL` can select a device whose name is not in the registry.
+- Serial transport tolerates ports without DTR/RTS modem lines.
+- Text rendering caches the font lookup (`fc-match`) and the font size fitting.
 - Model registry duplicate policy is now explicit:
   - deterministic first-entry behavior for non-ambiguous duplicates
   - blocked case-insensitive lookup for ambiguous duplicates with clear errors

@@ -3,22 +3,29 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from typing import Iterable, Iterator, List, Optional, Tuple
+from typing import Callable, Iterable, Iterator, List, Optional, Tuple
 
 from .adapters import _get_ble_adapter, _get_classic_adapter
 from .constants import RFCOMM_CHANNELS, IS_WINDOWS
 from .types import DeviceInfo, DeviceTransport, ScanFailure, SocketLike
+from ..flow import iter_transfer_chunks
 from ... import reporting
+from ...protocol.responses import PrinterMessage
 
 
 class SppBackend:
-    def __init__(self, reporter: Optional[reporting.Reporter] = None) -> None:
+    def __init__(
+        self,
+        reporter: Optional[reporting.Reporter] = None,
+        on_message: Optional[Callable[[PrinterMessage], None]] = None,
+    ) -> None:
         self._sock: Optional[SocketLike] = None
         self._lock = threading.Lock()
         self._connected = False
         self._channel: Optional[int] = None
         self._transport: Optional[DeviceTransport] = None
         self._reporter = reporter
+        self._on_message = on_message
 
     @staticmethod
     async def scan(timeout: float = 5.0) -> List[DeviceInfo]:
@@ -64,6 +71,18 @@ class SppBackend:
             interval_ms,
         )
 
+    async def wait_for_messages(self, cmd: int, count: int, timeout: float) -> List[PrinterMessage]:
+        """Wait for `count` printer messages with this command since the last write (BLE only)."""
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, self._wait_for_messages_blocking, cmd, count, timeout)
+
+    def _wait_for_messages_blocking(self, cmd: int, count: int, timeout: float) -> List[PrinterMessage]:
+        wait = getattr(self._sock, "wait_for_messages", None)
+        if count <= 0 or not callable(wait):
+            return []
+        with self._lock:
+            return wait(cmd, count, timeout)
+
     def _connect_blocking(self, device: DeviceInfo, pairing_hint: Optional[bool]) -> None:
         if self._connected:
             return
@@ -86,6 +105,9 @@ class SppBackend:
                 set_timeout = getattr(sock, "settimeout", None)
                 if callable(set_timeout):
                     set_timeout(8)
+                set_message_handler = getattr(sock, "set_message_handler", None)
+                if callable(set_message_handler) and self._on_message:
+                    set_message_handler(self._on_message)
                 sock.connect((device.address, channel))
                 self._sock = sock
                 self._connected = True
@@ -139,9 +161,12 @@ class SppBackend:
         if chunk_size <= 0:
             raise ValueError("chunk_size must be >= 1")
         interval = max(0.0, interval_ms / 1000.0)
+        clear_messages = getattr(self._sock, "clear_messages", None)
+        if callable(clear_messages):
+            clear_messages()
         iterator = iter(data_chunks)
         try:
-            for chunk in _iter_transfer_chunks(iterator, chunk_size):
+            for chunk in iter_transfer_chunks(iterator, chunk_size):
                 with self._lock:
                     _send_all(self._sock, chunk)
                 if interval:
@@ -226,18 +251,6 @@ def _send_all(sock: SocketLike, data: bytes) -> None:
         if not sent:
             raise RuntimeError("Bluetooth send failed")
         offset += sent
-
-
-def _iter_transfer_chunks(data_chunks: Iterable[bytes], chunk_size: int) -> Iterator[bytes]:
-    for data in data_chunks:
-        if not data:
-            continue
-        if not isinstance(data, (bytes, bytearray, memoryview)):
-            raise TypeError(f"Expected bytes-like chunk, got {type(data).__name__}")
-        offset = 0
-        while offset < len(data):
-            yield data[offset : offset + chunk_size]
-            offset += chunk_size
 
 
 def _close_iterator(iterator: Iterator[bytes]) -> None:

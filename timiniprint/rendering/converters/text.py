@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import lru_cache
 from typing import List, Optional
 
 from PIL import Image, ImageDraw, ImageFont
@@ -60,7 +61,9 @@ class TextConverter(PageConverter):
         repeats = (columns // len(REFERENCE_PATTERN)) + 1
         return (REFERENCE_PATTERN * repeats)[:columns]
 
+    # Cached: the size search loads the font several times, and a print server renders many jobs.
     @staticmethod
+    @lru_cache(maxsize=32)
     def _fit_truetype_font(path: Optional[str], width: int, reference_text: str) -> ImageFont.FreeTypeFont:
         if not path:
             return ImageFont.load_default()

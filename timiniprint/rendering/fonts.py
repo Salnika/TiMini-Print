@@ -1,10 +1,51 @@
 import os
 import subprocess
-from typing import Optional
+from functools import lru_cache
+from typing import Optional, Tuple
 
 from PIL import ImageFont
 
+FACE_INDEX_SEPARATOR = "#"
 
+# Bold sans-serif for receipts, Helvetica Bold first (macOS). The style selects
+# the face inside a font collection (.ttc); None means a single-face file.
+RECEIPT_FONT_CANDIDATES = (
+    ("/System/Library/Fonts/Helvetica.ttc", "Bold"),
+    ("/System/Library/Fonts/HelveticaNeue.ttc", "Bold"),
+    ("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf", None),
+    ("/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf", None),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", None),
+    ("C:\\Windows\\Fonts\\arialbd.ttf", None),
+)
+
+
+@lru_cache(maxsize=1)
+def find_receipt_font() -> Optional[str]:
+    """Helvetica Bold on macOS, a similar bold sans-serif elsewhere ("path#index" for a .ttc face)."""
+    for path, style in RECEIPT_FONT_CANDIDATES:
+        if not os.path.isfile(path):
+            continue
+        if style is None:
+            return path
+        index = _find_face_index(path, style)
+        if index is not None:
+            return f"{path}{FACE_INDEX_SEPARATOR}{index}"
+    return find_monospace_bold_font()
+
+
+def _find_face_index(path: str, style: str) -> Optional[int]:
+    for index in range(32):
+        try:
+            font = ImageFont.truetype(path, 12, index=index)
+        except OSError:
+            return None
+        if font.getname()[1] == style:
+            return index
+    return None
+
+
+# Cached: the lookup spawns fc-match, and a print server renders many jobs.
+@lru_cache(maxsize=1)
 def find_monospace_bold_font() -> Optional[str]:
     fc_match = _find_fc_match()
     if fc_match:
@@ -57,6 +98,15 @@ def _find_common_monospace() -> Optional[str]:
 
 
 def load_font(path: Optional[str], size: int) -> ImageFont.FreeTypeFont:
+    """Load a font file; "path#index" selects a face inside a collection (.ttc)."""
     if path:
-        return ImageFont.truetype(path, size)
+        file_path, index = split_face_index(path)
+        return ImageFont.truetype(file_path, size, index=index)
     return ImageFont.load_default()
+
+
+def split_face_index(path: str) -> Tuple[str, int]:
+    base, separator, index = path.rpartition(FACE_INDEX_SEPARATOR)
+    if separator and index.isdigit() and not os.path.isfile(path):
+        return base, int(index)
+    return path, 0

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-import crc8
-
 
 def crc8_value(data: bytes) -> int:
     """Return CRC8 checksum byte for the payload."""
+    # Lazy import: transports load this package to parse printer messages, and the
+    # CLI must still start (e.g. --list-models) when crc8 is missing.
+    import crc8
+
     hasher = crc8.crc8()
     hasher.update(data)
     return hasher.digest()[0]

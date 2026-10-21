@@ -212,7 +212,7 @@ async def _run() -> int:
     if args.serial:
         model = resolver.require_model(args.model)
     else:
-        device = await resolver.resolve_printer_device(args.bluetooth)
+        device = await resolver.resolve_printer_device(args.bluetooth, model_no=args.model)
         match = resolver.resolve_model_with_origin(device.name or "", args.model, device.address)
         timini_cli._warn_alias_usage(match, device, reporter)
         model = match.model
