@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional
 
@@ -36,6 +37,7 @@ from .server import (
     SerialLink,
     run_server,
 )
+from .task import DEFAULT_NOTES_HEIGHT_MM, build_task_markup
 from .. import reporting
 
 DEFAULT_TRANSFER_CHUNK_SIZE = 180
@@ -56,6 +58,8 @@ MIN_PRINT_SPEED = 1
 MAX_PRINT_SPEED = 255
 MIN_ENERGY = 1
 MAX_ENERGY = 65535
+MIN_NOTES_HEIGHT_MM = 5
+MAX_NOTES_HEIGHT_MM = 300
 TRANSPORT_CHOICES = ("serial", "bluetooth")
 STDIN_FILE_SIGNATURES = (
     (b"%PDF-", ".pdf"),
@@ -109,6 +113,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--receipt", action="store_true", help="Lay out text as a receipt: '# Title', '^ centered', '> right', 'Label | 3,00', '**bold**', '---' rule; bold sans-serif font (Helvetica Bold on macOS) and compact lines")
     parser.add_argument("--line-spacing", type=int, metavar="PX", help="Pixels between receipt lines with --receipt (default: 2)")
     parser.add_argument("--preview", metavar="PNG", help="Save the page as it would print to a PNG file instead of printing")
+    parser.add_argument("--task", metavar="NAME", help="Print a task card: creation date, NAME, a due date to fill in and a notes box")
+    parser.add_argument("-d", "--description", metavar="TEXT", help="With --task: description printed under the task name (- reads it from standard input)")
+    parser.add_argument("--due", metavar="TEXT", help="With --task: due date to print instead of a line to fill in")
+    parser.add_argument("--notes-height", type=int, metavar="MM", help=f"With --task: height of the notes box in mm (default: {DEFAULT_NOTES_HEIGHT_MM})")
     parser.add_argument("--pdf-pages", metavar="PAGES", help="PDF pages to print (e.g. 1,3-5). Default: all pages")
     parser.add_argument("--pdf-page-gap", type=int, metavar="MM", help="Extra vertical gap between PDF pages in millimeters (default: 0)")
     parser.add_argument("--feed-padding", type=int, metavar="N", help="Extra feed padding at end of each page/job (default: 0)")
@@ -411,6 +419,26 @@ def save_preview(args: argparse.Namespace) -> int:
     length_mm = sheet.height * 25.4 / model.dev_dpi
     print(f"Saved {args.preview} ({sheet.width}x{sheet.height} px, {length_mm:.0f} mm of paper)")
     return 0
+
+
+def _apply_task(args: argparse.Namespace) -> None:
+    """Turn --task into receipt text, so it prints, previews or goes to the server like --text."""
+    if args.task is None:
+        if args.description is not None or args.due is not None or args.notes_height is not None:
+            raise ValueError("--description, --due and --notes-height require --task")
+        return
+    if args.path or args.text is not None:
+        raise ValueError("Provide either --task, a file path or --text, not several. Use --help for usage.")
+    if not args.task.strip():
+        raise ValueError("--task needs a task name")
+    notes_height = DEFAULT_NOTES_HEIGHT_MM
+    if args.notes_height is not None:
+        notes_height = _validate_int_range("Notes height", args.notes_height, MIN_NOTES_HEIGHT_MM, MAX_NOTES_HEIGHT_MM)
+    description = args.description
+    if description == "-":
+        description = sys.stdin.read()
+    args.text = build_task_markup(args.task, datetime.now(), args.due, notes_height, description)
+    args.receipt = True
 
 
 def _read_stdin_job(args: argparse.Namespace) -> Optional[str]:
@@ -982,6 +1010,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         except Exception as exc:
             reporter.error(detail=str(exc), exc=exc)
             return 2
+    try:
+        _apply_task(args)
+    except ValueError as exc:
+        reporter.error(detail=str(exc), exc=exc)
+        return 2
     action = _resolve_paper_motion_action(args)
     if action and (args.path or args.text is not None):
         reporter.error(

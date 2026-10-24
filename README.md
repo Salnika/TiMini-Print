@@ -90,6 +90,9 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 | `2 x Café \| 3,00 €` | Label on the left, value on the right (split at the last `\|`; a long label wraps under it) |
 | `**TOTAL TTC \| 25,00 €**` | Larger text, also with `^` and `>` |
 | `---` / `===` | Thin / thick rule |
+| `Échéance : ___` | Label and a line to write on by hand, up to the right edge |
+| `[box 30]` | Empty frame to write in, 30 mm high (default 30) |
+| `[space 10]` | Blank space, 10 mm high (default 5), kept even at the end |
 | blank line | Half-height gap |
 | `\# texte` | Printed as is (no markup) |
 
@@ -102,6 +105,13 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 - `--line-spacing PX` sets the gap between lines (default 2); `--text-columns N` sets how many digits fit on a line (default 35 on 58 mm paper)
 - The font is proportional: align columns with `|`, not with spaces. Without `--receipt`, text keeps the monospace layout
 - `--text-font` also takes a face inside a font collection: `/System/Library/Fonts/Helvetica.ttc#1`
+
+### Task cards (`--task`)
+- `python3 timiniprint.py --task "Appeler le plombier"` prints the creation date, the task name as a title, a due date line to fill in by hand and a notes box
+- `-d TEXT` / `--description TEXT` prints a description under the task name, as written (`#`, `|` or `___` are not markup there); `-d -` reads it from standard input
+- `--due TEXT` prints the due date instead of the line, `--notes-height MM` sets the notes box height (default 35)
+- It goes through the print server when one runs, and `--preview task.png` shows it without printing
+- One-word command: add `alias tache='/path/to/TiMini-Print/.venv/bin/python -W ignore /path/to/TiMini-Print/timiniprint.py --task'` to `~/.zshrc`, then `tache "Appeler le plombier"`
 
 ### Tuning print speed
 - `--print-speed N` (1-255) and `--energy N` (1-65535) override the speed and heating energy of the model profile (X6h: speed 10, energy 8000 for text). Less energy heats each line for less time: lighter, possibly faster

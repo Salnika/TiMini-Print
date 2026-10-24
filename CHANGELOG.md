@@ -22,6 +22,8 @@
 - `--preview PNG` saves the page as it would print, without a printer.
 - `--text-font PATH#INDEX` selects a face inside a font collection (`.ttc`).
 - `--print-speed` and `--energy` override the model's speed and heating energy (also config keys and print server options).
+- Receipt markup: `Label ___` (line to write on by hand), `[box N]` (empty frame N mm high) and `[space N]` (blank space N mm high, kept at the end).
+- `--task NAME` prints a task card: creation date, name, optional description (`-d`, printed as written), due date to fill in (`--due` to print one), notes box (`--notes-height`) and 10 mm of blank paper below it.
 - End of job: over Bluetooth LE the CLI and the print server wait for the printer to answer the job's final state query (0xA3) before disconnecting or answering, and report `printer done after N s`. The server stops waiting for printers that never answer.
 - `tools/bench_receipt.py` (render/encode/pacing benchmark), `tools/fake_printer.py` (end-to-end CLI run, direct or through the print server, against an emulated serial printer) and `tools/probe_x6h.py` (non-printing BLE/serial probe).
 

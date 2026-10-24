@@ -59,6 +59,7 @@ class PrintJobBuilder:
             pdf_page_gap_px=pdf_page_gap_px,
             receipt=self.settings.receipt,
             line_spacing=self.settings.line_spacing,
+            dpi=self.model.dev_dpi,
         )
 
     def build_from_file(self, path: str) -> bytes:

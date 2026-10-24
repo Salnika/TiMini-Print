@@ -25,6 +25,7 @@ class PageLoader:
         pdf_page_gap_px: int = 0,
         receipt: bool = False,
         line_spacing: Optional[int] = None,
+        dpi: int = 200,
     ) -> None:
         if converters is None:
             converters = {}
@@ -46,6 +47,7 @@ class PageLoader:
                     columns=text_columns,
                     wrap_lines=text_wrap,
                     line_spacing=line_spacing,
+                    dpi=dpi,
                 )
             else:
                 converters[".txt"] = TextConverter(

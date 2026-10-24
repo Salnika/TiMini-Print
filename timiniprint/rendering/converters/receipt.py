@@ -6,6 +6,9 @@
     Label | 3,00     label on the left, value on the right (split at the last "|")
     **text**         larger text, e.g. for the total (combines with ^, > and columns)
     ---  or  ===     thin or thick rule
+    Due: ___         label and a line to write on, up to the right edge (3+ "_" at the end)
+    [box 30]         empty frame to write in, 30 mm high (default 30)
+    [space 10]       blank space, 10 mm high (default 5); unlike blank lines, kept at the end
     \\text           printed as is, without markup
 
 Rows are packed to their ink height plus line_spacing pixels, a blank line is
@@ -23,12 +26,20 @@ from .text import TextConverter
 from ..fonts import find_receipt_font, load_font
 
 DEFAULT_LINE_SPACING = 2
+DEFAULT_DPI = 200
 TITLE_SCALE = 2
 STRONG_SCALE = 1.5
 RULE_THICKNESS = 2
+DEFAULT_BOX_HEIGHT_MM = 30
+DEFAULT_SPACE_HEIGHT_MM = 5
+# Room to write by hand above a fill-in line.
+FILL_ROW_HEIGHT_MM = 7
 # Proportional fonts are sized so that this many digits fill a line (prices align on digits).
 REFERENCE_DIGITS = "0123456789"
 _RULE_RE = re.compile(r"-{3,}|={3,}")
+_BOX_RE = re.compile(r"\[box(?:\s+(\d+))?\]", re.IGNORECASE)
+_SPACE_RE = re.compile(r"\[space(?:\s+(\d+))?\]", re.IGNORECASE)
+_FILL_MARK = "___"
 _METRICS_SAMPLE = "Hgjpq"
 
 _Painter = Callable[[ImageDraw.ImageDraw, int], None]
@@ -37,11 +48,12 @@ _Row = Tuple[int, Optional[_Painter]]
 
 @dataclass(frozen=True)
 class ReceiptLine:
-    kind: str  # "text", "title", "rule" or "blank"
+    kind: str  # "text", "title", "rule", "fill", "box", "space" or "blank"
     text: str = ""
     value: Optional[str] = None
     align: str = "left"
     strong: bool = False
+    height_mm: Optional[int] = None
 
 
 def parse_receipt_line(raw: str) -> ReceiptLine:
@@ -53,6 +65,14 @@ def parse_receipt_line(raw: str) -> ReceiptLine:
         return ReceiptLine("text", line[1:])
     if _RULE_RE.fullmatch(stripped):
         return ReceiptLine("rule", strong=stripped.startswith("="))
+    box = _BOX_RE.fullmatch(stripped)
+    if box:
+        return ReceiptLine("box", height_mm=int(box.group(1) or DEFAULT_BOX_HEIGHT_MM))
+    space = _SPACE_RE.fullmatch(stripped)
+    if space:
+        return ReceiptLine("space", height_mm=int(space.group(1) or DEFAULT_SPACE_HEIGHT_MM))
+    if stripped.endswith(_FILL_MARK) and not stripped.startswith(("# ", "^ ", "> ")):
+        return ReceiptLine("fill", stripped.rstrip("_").rstrip())
     if stripped.startswith("# "):
         return ReceiptLine("title", stripped[2:].strip(), align="center")
     align, text = "left", line
@@ -77,9 +97,11 @@ class ReceiptConverter(TextConverter):
         columns: Optional[int] = None,
         wrap_lines: bool = True,
         line_spacing: Optional[int] = None,
+        dpi: int = DEFAULT_DPI,
     ) -> None:
         super().__init__(font_path=font_path, columns=columns, wrap_lines=wrap_lines)
         self._line_spacing = DEFAULT_LINE_SPACING if line_spacing is None else max(0, line_spacing)
+        self._dpi = dpi
 
     def _render_text_image(self, text: str, width: int) -> Image.Image:
         font_path = self._font_path or find_receipt_font()
@@ -117,6 +139,12 @@ class ReceiptConverter(TextConverter):
             return [(self._text_row([], font)[0] // 2, None)]
         if line.kind == "rule":
             return [self._rule_row(width, thick=line.strong)]
+        if line.kind == "box":
+            return [self._box_row(width, line.height_mm or DEFAULT_BOX_HEIGHT_MM)]
+        if line.kind == "space":
+            return [(self._mm_to_px(line.height_mm or DEFAULT_SPACE_HEIGHT_MM), None)]
+        if line.kind == "fill":
+            return [self._fill_row(line.text, font, width)]
         if line.kind == "title":
             font = title_font
         elif line.strong:
@@ -178,6 +206,31 @@ class ReceiptConverter(TextConverter):
                 draw.rectangle([0, top, width - 1, top + RULE_THICKNESS - 1], fill=0)
 
         return 2 * padding + (2 * bars - 1) * RULE_THICKNESS, paint
+
+    def _box_row(self, width: int, height_mm: int) -> _Row:
+        height = self._mm_to_px(height_mm)
+
+        def paint(draw: ImageDraw.ImageDraw, y: int) -> None:
+            draw.rectangle([0, y, width - 1, y + height - 1], outline=0, width=RULE_THICKNESS)
+
+        return height + self._line_spacing, paint
+
+    def _fill_row(self, label: str, font: ImageFont.FreeTypeFont, width: int) -> _Row:
+        """Label, then a line to write on up to the right edge, with room above for handwriting."""
+        ascent, _ = font.getmetrics()
+        height = max(self._mm_to_px(FILL_ROW_HEIGHT_MM), self._text_row([], font)[0])
+        line_x = self._text_width(font, label + " ") if label else 0
+
+        def paint(draw: ImageDraw.ImageDraw, y: int) -> None:
+            line_top = y + height - self._line_spacing - RULE_THICKNESS
+            if label:
+                draw.text((0, line_top - 2 - ascent), label, font=font, fill=0)
+            draw.rectangle([line_x, line_top, width - 1, line_top + RULE_THICKNESS - 1], fill=0)
+
+        return height, paint
+
+    def _mm_to_px(self, mm: float) -> int:
+        return max(1, round(mm * self._dpi / 25.4))
 
 
 def _scaled_font(font_path: Optional[str], font: ImageFont.FreeTypeFont, scale: float) -> ImageFont.FreeTypeFont:

@@ -310,6 +310,41 @@ class CliSetupAndServerTests(unittest.TestCase):
         options = submit.call_args.args[0].options
         self.assertEqual((options["print_speed"], options["energy"]), (20, 6000))
 
+    def test_task_prints_as_receipt_text(self) -> None:
+        status = {"service": "timiniprint", "model": "X6h", "serial": None, "bluetooth": None}
+        with patch.object(PrintServerClient, "status", return_value=status), patch.object(
+            PrintServerClient, "submit", return_value={"ok": True, "bytes": 1, "seconds": 0.1}
+        ) as submit:
+            exit_code = timini_cli.main(["--model", "X6h", "--task", "Appeler le plombier", "--due", "vendredi"])
+
+        self.assertEqual(exit_code, 0)
+        request = submit.call_args.args[0]
+        self.assertIs(request.options["receipt"], True)
+        lines = request.data.decode("utf-8").splitlines()
+        self.assertIn("# Appeler le plombier", lines)
+        self.assertIn("Échéance : vendredi", lines)
+
+    def test_task_description_from_option_or_stdin(self) -> None:
+        status = {"service": "timiniprint", "model": "X6h", "serial": None, "bluetooth": None}
+        with patch.object(PrintServerClient, "status", return_value=status), patch.object(
+            PrintServerClient, "submit", return_value={"ok": True, "bytes": 1, "seconds": 0.1}
+        ) as submit:
+            timini_cli.main(["--model", "X6h", "--task", "Plombier", "-d", "Fuite sous l'évier"])
+            with _stdin("Ligne 1\nLigne 2\n".encode("utf-8")):
+                timini_cli.main(["--model", "X6h", "--task", "Plombier", "--description", "-"])
+
+        first, second = (call.args[0].data.decode("utf-8").splitlines() for call in submit.call_args_list)
+        self.assertIn("\\Fuite sous l'évier", first)
+        self.assertIn("\\Ligne 1", second)
+        self.assertIn("\\Ligne 2", second)
+
+    def test_task_options_need_a_task_alone(self) -> None:
+        self.assertEqual(timini_cli.main(["--model", "X6h", "--due", "demain", "--text", "x"]), 2)
+        self.assertIn("require --task", sys.stderr.getvalue())
+        self.assertEqual(timini_cli.main(["--model", "X6h", "-d", "détails", "--text", "x"]), 2)
+        self.assertEqual(timini_cli.main(["--model", "X6h", "--task", "A", "--text", "B"]), 2)
+        self.assertIn("either --task", sys.stderr.getvalue())
+
     def test_preview_saves_the_page_as_printed(self) -> None:
         preview = Path(self._tmp.name) / "ticket.png"
 
