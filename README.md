@@ -134,7 +134,11 @@ TiMini Print works on Windows, Linux, and macOS as a standalone tool without a s
 ## Tests
 - Run the unit test suite (standard library `unittest`):
   python3 -m unittest discover -s tests -p 'test_*.py'
-- CI runs the same suite on GitHub Actions: `.github/workflows/ci.yml`.
+- CI runs the same suite on GitHub Actions, plus the mobile app checks: `.github/workflows/ci.yml`.
+
+## Mobile app (work in progress)
+- `mobile/` is an Expo app that will print task cards straight from an iPhone over Bluetooth LE. Plan: [docs/mobile-app-plan.md](docs/mobile-app-plan.md), setup: [mobile/README.md](mobile/README.md)
+- Its protocol encoder is a TypeScript port checked byte for byte against the Python one. After changing `timiniprint/protocol`, run `python3 tools/export_fixtures.py` and commit the regenerated fixtures (`tests/test_mobile_fixtures.py` fails otherwise)
 
 ## Release Notes
 - Changelog: [CHANGELOG.md](CHANGELOG.md)

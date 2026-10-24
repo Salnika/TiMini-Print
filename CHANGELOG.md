@@ -26,6 +26,7 @@
 - `--task NAME` prints a task card: creation date, name, optional description (`-d`, printed as written), due date to fill in (`--due` to print one), notes box (`--notes-height`) and 10 mm of blank paper below it.
 - End of job: over Bluetooth LE the CLI and the print server wait for the printer to answer the job's final state query (0xA3) before disconnecting or answering, and report `printer done after N s`. The server stops waiting for printers that never answer.
 - `tools/bench_receipt.py` (render/encode/pacing benchmark), `tools/fake_printer.py` (end-to-end CLI run, direct or through the print server, against an emulated serial printer) and `tools/probe_x6h.py` (non-printing BLE/serial probe).
+- Mobile app scaffold (`mobile/`, Expo SDK 58, TypeScript) with a port of the protocol encoder and printer message parser, checked byte for byte against the Python encoder with fixtures from `tools/export_fixtures.py`; CI type-checks, lints and tests it. Plan: `docs/mobile-app-plan.md`.
 
 ### Changed
 - Transports coalesce protocol packets into MTU-sized writes again (the streaming pipeline wrote one packet per write, each followed by the inter-chunk delay): 431 → 67 writes for a 5 cm receipt.
