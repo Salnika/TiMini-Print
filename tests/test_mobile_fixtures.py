@@ -16,17 +16,19 @@ def _load_exporter():
 
 
 class MobileFixtureTests(unittest.TestCase):
-    def test_typescript_fixtures_match_the_python_encoder(self) -> None:
+    def test_typescript_fixtures_match_the_python_code(self) -> None:
         exporter = _load_exporter()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            expected = exporter.render_fixtures()
+            files = exporter.fixture_files()
 
-        self.assertEqual(
-            exporter.FIXTURE_PATH.read_text(encoding="utf-8"),
-            expected,
-            "mobile fixtures are out of date: run python3 tools/export_fixtures.py",
-        )
+        for path, expected in files.items():
+            with self.subTest(path=path.name):
+                self.assertEqual(
+                    path.read_text(encoding="utf-8"),
+                    expected,
+                    "mobile fixtures are out of date: run python3 tools/export_fixtures.py",
+                )
 
 
 if __name__ == "__main__":

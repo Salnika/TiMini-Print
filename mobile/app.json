@@ -23,6 +23,15 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "react-native-ble-plx",
+        {
+          "bluetoothAlwaysPermission": "TiMini se connecte en Bluetooth à l'imprimante thermique pour imprimer tes fiches."
+        }
+      ]
+    ]
   }
 }

@@ -1,0 +1,461 @@
+{
+ "generator": "tools/export_fixtures.py",
+ "markup": [
+  {
+   "raw": "# Café du Coin",
+   "kind": "title",
+   "text": "Café du Coin",
+   "value": null,
+   "align": "center",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "^ 12 rue de la Paix",
+   "kind": "text",
+   "text": "12 rue de la Paix",
+   "value": null,
+   "align": "center",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "> Ticket 123",
+   "kind": "text",
+   "text": "Ticket 123",
+   "value": null,
+   "align": "right",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "2 x Café | 3,00 €",
+   "kind": "text",
+   "text": "2 x Café",
+   "value": "3,00 €",
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "A | B | 1,00",
+   "kind": "text",
+   "text": "A | B",
+   "value": "1,00",
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "**TOTAL | 25,00 €**",
+   "kind": "text",
+   "text": "TOTAL",
+   "value": "25,00 €",
+   "align": "left",
+   "strong": true,
+   "height_mm": null
+  },
+  {
+   "raw": "^ **Merci**",
+   "kind": "text",
+   "text": "Merci",
+   "value": null,
+   "align": "center",
+   "strong": true,
+   "height_mm": null
+  },
+  {
+   "raw": "---",
+   "kind": "rule",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "  -------  ",
+   "kind": "rule",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "===",
+   "kind": "rule",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": true,
+   "height_mm": null
+  },
+  {
+   "raw": "--",
+   "kind": "text",
+   "text": "--",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "-=-",
+   "kind": "text",
+   "text": "-=-",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "   ",
+   "kind": "blank",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "",
+   "kind": "blank",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "\\# pas un titre | ni des colonnes",
+   "kind": "text",
+   "text": "# pas un titre | ni des colonnes",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "\\",
+   "kind": "text",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "  \\pas échappé",
+   "kind": "text",
+   "text": "  \\pas échappé",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "#hashtag",
+   "kind": "text",
+   "text": "#hashtag",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "  indenté",
+   "kind": "text",
+   "text": "  indenté",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "[box]",
+   "kind": "box",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": 30
+  },
+  {
+   "raw": "[BOX 12]",
+   "kind": "box",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": 12
+  },
+  {
+   "raw": "[box  7]",
+   "kind": "box",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": 7
+  },
+  {
+   "raw": "[box 7 ]",
+   "kind": "text",
+   "text": "[box 7 ]",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "[box 0]",
+   "kind": "box",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": 0
+  },
+  {
+   "raw": "[space]",
+   "kind": "space",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": 5
+  },
+  {
+   "raw": "[space 10]",
+   "kind": "space",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": 10
+  },
+  {
+   "raw": "[space 0]",
+   "kind": "space",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": 0
+  },
+  {
+   "raw": "Échéance : ___",
+   "kind": "fill",
+   "text": "Échéance :",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "Due:___",
+   "kind": "fill",
+   "text": "Due:",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "______",
+   "kind": "fill",
+   "text": "",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "__",
+   "kind": "text",
+   "text": "__",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "\\[box]",
+   "kind": "text",
+   "text": "[box]",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "# Titre ___",
+   "kind": "title",
+   "text": "Titre ___",
+   "value": null,
+   "align": "center",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "^ Merci ___",
+   "kind": "text",
+   "text": "Merci ___",
+   "value": null,
+   "align": "center",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "> a | b",
+   "kind": "text",
+   "text": "a | b",
+   "value": null,
+   "align": "right",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "a |",
+   "kind": "text",
+   "text": "a",
+   "value": "",
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "| b",
+   "kind": "text",
+   "text": "",
+   "value": "b",
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "****",
+   "kind": "text",
+   "text": "****",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "**ab**",
+   "kind": "text",
+   "text": "ab",
+   "value": null,
+   "align": "left",
+   "strong": true,
+   "height_mm": null
+  },
+  {
+   "raw": "** gras **",
+   "kind": "text",
+   "text": "gras",
+   "value": null,
+   "align": "left",
+   "strong": true,
+   "height_mm": null
+  },
+  {
+   "raw": "^ ",
+   "kind": "text",
+   "text": "^",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "# ",
+   "kind": "text",
+   "text": "#",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "^ centré  ",
+   "kind": "text",
+   "text": "centré",
+   "value": null,
+   "align": "center",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "Réunion | budget",
+   "kind": "text",
+   "text": "Réunion",
+   "value": "budget",
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "21/10/2026 14:32 | Ticket n°000123",
+   "kind": "text",
+   "text": "21/10/2026 14:32",
+   "value": "Ticket n°000123",
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  },
+  {
+   "raw": "\ttabulation",
+   "kind": "text",
+   "text": "\ttabulation",
+   "value": null,
+   "align": "left",
+   "strong": false,
+   "height_mm": null
+  }
+ ],
+ "tasks": [
+  {
+   "title": "  Appeler\nle   plombier ",
+   "created": "2026-10-21T18:02",
+   "due": null,
+   "notes_height_mm": 35,
+   "description": null,
+   "markup": "> Créée le 21/10/2026 à 18:02\n# Appeler le plombier\n---\nÉchéance : ___\n\nNotes :\n[box 35]\n[space 10]"
+  },
+  {
+   "title": "Plombier",
+   "created": "2026-10-23T09:00",
+   "due": null,
+   "notes_height_mm": 35,
+   "description": "  # pas un titre\n\nPrix : 12 | 15 €\nSignature ___  ",
+   "markup": "> Créée le 23/10/2026 à 09:00\n# Plombier\n---\n\\# pas un titre\n\n\\Prix : 12 | 15 €\n\\Signature ___\n\nÉchéance : ___\n\nNotes :\n[box 35]\n[space 10]"
+  },
+  {
+   "title": "A",
+   "created": "2026-10-23T09:00",
+   "due": null,
+   "notes_height_mm": 35,
+   "description": "  \n ",
+   "markup": "> Créée le 23/10/2026 à 09:00\n# A\n---\nÉchéance : ___\n\nNotes :\n[box 35]\n[space 10]"
+  },
+  {
+   "title": "Courses",
+   "created": "2026-01-02T03:04",
+   "due": "25/10",
+   "notes_height_mm": 50,
+   "description": null,
+   "markup": "> Créée le 02/01/2026 à 03:04\n# Courses\n---\nÉchéance : 25/10\n\nNotes :\n[box 50]\n[space 10]"
+  },
+  {
+   "title": "Réunion | budget",
+   "created": "2026-12-31T23:59",
+   "due": "vendredi 14h",
+   "notes_height_mm": 35,
+   "description": "Ligne 1\r\nLigne 2\n",
+   "markup": "> Créée le 31/12/2026 à 23:59\n# Réunion | budget\n---\n\\Ligne 1\n\\Ligne 2\n\nÉchéance : vendredi 14h\n\nNotes :\n[box 35]\n[space 10]"
+  }
+ ]
+}

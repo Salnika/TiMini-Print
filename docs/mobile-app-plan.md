@@ -25,30 +25,29 @@ Le code Python ([protocol](../timiniprint/protocol), [receipt.py](../timiniprint
 
 ```
 mobile/                 app Expo (SDK 58), dans ce dépôt
-  App.tsx               écran provisoire : encode un job de test sur le téléphone
-  src/protocol/         fait : portage de timiniprint/protocol (paquets et CRC8,
-                        commandes, encodeur de lignes RLE/brut, job, découpage en
-                        écritures, lecture des messages 0xAE et 0xA3, profil X6h)
-  src/printer/          session BLE : appairage, reconnexion, écriture avec
-                        contrôle de flux, attente de fin
-  src/render/           parseur de markup, mise en page, rendu 1 bit, fiche tâche
+  src/protocol/         portage de timiniprint/protocol : paquets et CRC8, commandes,
+                        encodeur de lignes RLE/brut, job, découpage en écritures,
+                        lecture des messages 0xAE et 0xA3, profil X6h
+  src/render/           portage du markup, de la mise en page des tickets et de la
+                        fiche tâche ; rendu Skia en 1 bit
+  src/printer/          liaison BLE, envoi avec contrôle de flux et attente de fin,
+                        état de l'imprimante partagé par les écrans
+  src/state/            réglages et historique
   src/app/              écrans (Expo Router)
 ```
 
-### Bibliothèques prévues
+### Bibliothèques
 
-Compatibilité avec le SDK 58 à vérifier au début de chaque phase.
-
-| Besoin | Candidat | Remarque |
+| Besoin | Choix | Remarque |
 |---|---|---|
-| BLE | `react-native-ble-plx` | Module natif : Expo Go ne suffit plus, il faut un build de développement. |
-| Rendu 1 bit | `@shopify/react-native-skia` | Surface hors écran de 384 px, police système, lecture des pixels. |
-| Navigation | Expo Router | Écrans dans `src/app/`. |
-| Réglages, historique | `expo-sqlite` | Réglages, identifiant de l'imprimante, tâches imprimées. |
+| BLE | `react-native-ble-plx` 3.5 | Pas de module Bluetooth officiel chez Expo. Plugin de configuration pour la permission iOS. |
+| Rendu 1 bit | `@shopify/react-native-skia` 2.14 | Surface CPU de 384 px, Helvetica Bold du système, glyphes sans anticrénelage, lecture des pixels. |
+| Navigation | Expo Router | Onglets dans `src/app/(tabs)/`, lien `timini://print-task`. |
+| Réglages, historique | `expo-sqlite/kv-store` | Valeurs JSON synchrones. |
 
 ### Points techniques
 
-- **Build de développement.** À partir de la phase 2, l'app se lance avec `npx expo run:ios --device`. Il faut Xcode sur le Mac. Avec un compte Apple gratuit, l'app est à réinstaller tous les 7 jours. EAS Build demande un compte développeur payant pour installer sur l'iPhone.
+- **Build de développement.** Expo Go de l'App Store s'arrête au SDK 54. L'app (SDK 58) se lance donc sur l'iPhone avec `npx expo run:ios --device` (`expo-dev-client`, Xcode sur le Mac). Avec un compte Apple gratuit, l'app est à réinstaller tous les 7 jours. EAS Build et `eas go` (Expo Go via TestFlight) demandent un compte développeur payant.
 - **Connexion instantanée.** Après le premier appairage, l'app garde l'identifiant de l'imprimante et s'y connecte sans scan. Cet identifiant est propre à chaque téléphone : celui du Mac (`05E932A8…`) ne vaut pas pour l'iPhone.
 - **Contrôle de flux.** Écritures sans réponse sur `AE01` par blocs de 180 octets (`iterTransferChunks`). Les notifications `AE02` passent par `PrinterMessageParser` : pause et reprise `0xAE`, puis réponse `0xA3` en fin d'impression. Une fiche représente environ 60 écritures : le débit à travers le pont JavaScript ↔ natif est à mesurer en phase 2.
 - **Rendu.** Skia dessine la fiche sur 384 px de large en Helvetica Bold, dimensionnée comme en Python (35 chiffres par ligne). Les pixels sont ensuite seuillés à 1 bit. Android n'a pas Helvetica : il faudrait une police libre proche.
@@ -60,12 +59,20 @@ Compatibilité avec le SDK 58 à vérifier au début de chaque phase.
    - champs : titre, description multiligne, échéance (ligne à remplir, date ou texte libre), hauteur des notes ;
    - aperçu en direct du ticket ;
    - bouton « Imprimer » avec l'état : connexion, envoi, impression, puis « fait en 3,4 s ».
-2. **Ticket libre** : éditeur de markup avec aperçu, pour les tickets de caisse et autres mises en page.
+2. **Ticket libre** : éditeur visuel (WYSIWYG) par blocs. Les blocs sont :
+   - texte et titre ;
+   - ligne de prix ;
+   - trait ;
+   - ligne à remplir ;
+   - cadre ;
+   - espace.
+
+   Le bloc touché se tape sur place, dans la police et la taille imprimées ; les autres sont dessinés comme à l'impression. Les blocs passent directement au moteur de mise en page, sans markup.
 3. **Imprimante** :
    - appairage ;
    - état : connectée, papier, erreurs remontées par `0xA3` ;
    - réglages : énergie, densité, vitesse, colonnes, interligne ;
-   - ticket de test.
+   - ticket de test, avance et recul du papier par pas réglable (24 mm par défaut).
 4. **Historique** : tâches imprimées, réimpression en un geste.
 
 ## Phases
@@ -74,19 +81,20 @@ Compatibilité avec le SDK 58 à vérifier au début de chaque phase.
 |---|---|---|---|
 | 0. Socle ✅ | Projet Expo SDK 58 (TypeScript) dans `mobile/`, Jest, ESLint, CI. `tools/export_fixtures.py` exporte les cas de test du Python. | Tests, types et lint passent en CI | fait |
 | 1. Protocole ✅ | Encodeur TypeScript et lecteur de messages | Octets **identiques** aux fixtures Python | fait |
-| 2. BLE | Build de développement, module BLE, session : appairage, envoi, pause/reprise, fin d'impression, reconnexion après extinction. Écran de diagnostic avec les temps. | Ticket exemple imprimé depuis l'iPhone en ≤ 4 s (énergie 3000) | 2–3 j |
-| 3. Rendu | Markup complet et fiche tâche avec Skia | Mêmes alignements, hauteurs et cadres que `--preview`. Pas au pixel près : Skia et FreeType ne pixelisent pas pareil. | 2–3 j |
-| 4. App | Expo Router, écrans, aperçu, réglages, historique | Fiche tâche imprimée depuis le formulaire | 2–3 j |
-| 5. Intégrations | Raccourci et Siri par lien `timini://`. App Intent natif si l'impression app fermée est voulue. Partage. | « Dis Siri, nouvelle tâche » imprime | 1–3 j |
-| 6. Finition | États d'erreur (papier, capot, hors de portée), icône, installation | App installée durablement sur ton iPhone | 1–2 j |
+| 2. BLE ✅ | Build de développement, module BLE, session : recherche de la X6h, envoi, pause/reprise, fin d'impression, reconnexion. Temps et état renvoyé dans l'onglet Imprimante. | Ticket exemple imprimé depuis l'iPhone en ≤ 4 s (énergie 3000) | impression validée sur l'iPhone le 24/10/2026 |
+| 3. Rendu ✅ | Markup complet et fiche tâche avec Skia | Mêmes règles de mise en page que `--preview` (testées). Pas au pixel près : Skia et FreeType ne pixelisent pas pareil. | fait |
+| 4. App ✅ | Expo Router, écrans, aperçu, éditeur visuel de tickets, réglages, historique | Fiche tâche imprimée depuis le formulaire | fait |
+| 5. Intégrations (lien ✅) | Raccourci et Siri par lien `timini://print-task`. Restent : App Intent natif si l'impression app fermée est voulue, extension de partage. | « Dis Siri, nouvelle tâche » imprime | lien fait, le reste à décider |
+| 6. Finition (en partie ✅) | Messages d'erreur (Bluetooth, imprimante introuvable, pause trop longue, état ≠ 0), icône. Reste l'installation durable. | App installée durablement sur ton iPhone | selon le compte Apple |
 
-**Reste : 8 à 14 jours de développement**, plus tes essais sur l'imprimante aux phases 2, 5 et 6.
+**Reste, au choix :** l'App Intent natif (1 à 2 jours) et l'extension de partage (1 à 2 jours).
 
 ## Tests
 
-- **`npm test` (Jest).** Les fixtures générées par le Python garantissent une parité exacte du protocole, octet pour octet. `tests/test_mobile_fixtures.py` échoue si elles ne sont plus à jour.
-- **Rendu.** Invariants de mise en page (centrage, alignement à droite, hauteur des cadres et des espaces) et captures relues à l'œil.
-- **Simulateur.** Il n'a pas de Bluetooth. Un faux transport enregistre les paquets et simule les réponses `0xA3`. Cela suffit pour l'interface, l'aperçu et les liens.
+- **`npm test` (Jest).** Les fixtures générées par le Python garantissent une parité exacte du protocole (octet pour octet), du découpage du markup et des fiches tâche. `tests/test_mobile_fixtures.py` échoue si elles ne sont plus à jour.
+- **Rendu.** Les règles de mise en page (taille de police, centrage, colonnes, retours à la ligne, cadres, espaces en millimètres) sont testées avec une police factice ; le rendu Skia se vérifie à l'œil dans le simulateur.
+- **Envoi.** Une fausse imprimante teste le découpage, la pause et la reprise, le délai dépassé et l'attente de la réponse `0xA3`.
+- **Simulateur.** Il n'a pas de Bluetooth : tout marche sauf l'impression, qui affiche un message clair.
 - **Sur l'iPhone, avec la X6h.** Liste à dérouler :
   - appairage ;
   - impression ;
@@ -111,4 +119,7 @@ Compatibilité avec le SDK 58 à vérifier au début de chaque phase.
 
 ## Prochaine étape proposée
 
-Phase 2 : build de développement avec le module BLE, puis premier ticket imprimé depuis l'iPhone. Il faut l'iPhone, la X6h et Xcode.
+Essayer l'app sur l'iPhone avec la X6h (démon du Mac arrêté) :
+- ticket de test et fiche tâche ;
+- temps affiché dans l'onglet Imprimante ;
+- lien `timini://print-task?title=Essai` ouvert depuis Safari ou Raccourcis.

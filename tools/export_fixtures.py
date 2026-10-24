@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Export protocol test vectors for the TypeScript port (mobile/src/protocol).
+"""Export test vectors for the TypeScript port (mobile/src/protocol, mobile/src/render).
 
 The Jest tests decode these cases and must produce byte-identical packets, lines,
-jobs, write chunks and printer messages. Inputs are synthetic and deterministic (no
-fonts, seeded randomness), so the file is the same on every OS.
+jobs, write chunks and printer messages, and the same receipt markup parsing and task
+card markup. Inputs are synthetic and deterministic (no fonts, seeded randomness), so
+the files are the same on every OS.
 
     python3 tools/export_fixtures.py           # rewrite the fixture file
     python3 tools/export_fixtures.py --check   # exit 1 when it is out of date
@@ -16,6 +17,8 @@ import json
 import random
 import sys
 import warnings
+from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -23,6 +26,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from timiniprint.app.task import DEFAULT_NOTES_HEIGHT_MM, build_task_markup  # noqa: E402
 from timiniprint.devices import PrinterModelRegistry  # noqa: E402
 from timiniprint.protocol import build_job, iter_job  # noqa: E402
 from timiniprint.protocol.commands import (  # noqa: E402
@@ -38,9 +42,11 @@ from timiniprint.protocol.commands import (  # noqa: E402
 )
 from timiniprint.protocol.encoding import pack_line, rle_encode_line  # noqa: E402
 from timiniprint.protocol.responses import DEV_STATE_CMD, PrinterMessageParser, count_commands  # noqa: E402
+from timiniprint.rendering.converters.receipt import parse_receipt_line  # noqa: E402
 from timiniprint.transport.flow import iter_transfer_chunks  # noqa: E402
 
 FIXTURE_PATH = ROOT_DIR / "mobile" / "src" / "protocol" / "__tests__" / "fixtures" / "protocol.json"
+RENDER_FIXTURE_PATH = ROOT_DIR / "mobile" / "src" / "render" / "__tests__" / "fixtures" / "markup.json"
 X6H_WIDTH = 384
 
 # Job parameters: the X6h profile for text, the settings calibrated on the printer, and
@@ -70,6 +76,94 @@ OTHER_BRANCHES = dict(
 )
 
 Pixels = List[int]
+
+# Every branch of the receipt markup: the Python test cases, the example receipt and edge cases.
+MARKUP_LINES = [
+    "# Café du Coin",
+    "^ 12 rue de la Paix",
+    "> Ticket 123",
+    "2 x Café | 3,00 €",
+    "A | B | 1,00",
+    "**TOTAL | 25,00 €**",
+    "^ **Merci**",
+    "---",
+    "  -------  ",
+    "===",
+    "--",
+    "-=-",
+    "   ",
+    "",
+    "\\# pas un titre | ni des colonnes",
+    "\\",
+    "  \\pas échappé",
+    "#hashtag",
+    "  indenté",
+    "[box]",
+    "[BOX 12]",
+    "[box  7]",
+    "[box 7 ]",
+    "[box 0]",
+    "[space]",
+    "[space 10]",
+    "[space 0]",
+    "Échéance : ___",
+    "Due:___",
+    "______",
+    "__",
+    "\\[box]",
+    "# Titre ___",
+    "^ Merci ___",
+    "> a | b",
+    "a |",
+    "| b",
+    "****",
+    "**ab**",
+    "** gras **",
+    "^ ",
+    "# ",
+    "^ centré  ",
+    "Réunion | budget",
+    "21/10/2026 14:32 | Ticket n°000123",
+    "\ttabulation",
+]
+
+# Task cards: the Python test cases plus a description with CRLF and a due date given.
+TASKS = [
+    dict(title="  Appeler\nle   plombier ", created=datetime(2026, 10, 21, 18, 2)),
+    dict(
+        title="Plombier",
+        created=datetime(2026, 10, 23, 9, 0),
+        description="  # pas un titre\n\nPrix : 12 | 15 €\nSignature ___  ",
+    ),
+    dict(title="A", created=datetime(2026, 10, 23, 9, 0), description="  \n "),
+    dict(title="Courses", created=datetime(2026, 1, 2, 3, 4), due="25/10", notes_height_mm=50),
+    dict(
+        title="Réunion | budget",
+        created=datetime(2026, 12, 31, 23, 59),
+        due="vendredi 14h",
+        description="Ligne 1\r\nLigne 2\n",
+    ),
+]
+
+
+def build_render_fixtures() -> Dict[str, object]:
+    return {
+        "generator": "tools/export_fixtures.py",
+        "markup": [{"raw": raw, **asdict(parse_receipt_line(raw))} for raw in MARKUP_LINES],
+        "tasks": [_task_case(task) for task in TASKS],
+    }
+
+
+def _task_case(task: Dict[str, object]) -> Dict[str, object]:
+    options = {key: value for key, value in task.items() if key not in ("title", "created")}
+    return {
+        "title": task["title"],
+        "created": task["created"].strftime("%Y-%m-%dT%H:%M"),
+        "due": task.get("due"),
+        "notes_height_mm": task.get("notes_height_mm", DEFAULT_NOTES_HEIGHT_MM),
+        "description": task.get("description"),
+        "markup": build_task_markup(task["title"], task["created"], **options),
+    }
 
 
 def build_fixtures() -> Dict[str, object]:
@@ -290,24 +384,35 @@ def _pack_rows(pixels: Pixels, width: int) -> bytes:
     return b"".join(pack_line(pixels[y * width : (y + 1) * width], False) for y in range(len(pixels) // width))
 
 
-def render_fixtures() -> str:
-    return json.dumps(build_fixtures(), indent=1, ensure_ascii=False) + "\n"
+def fixture_files() -> Dict[Path, str]:
+    """Each fixture file and the content it must have."""
+    return {
+        FIXTURE_PATH: _to_json(build_fixtures()),
+        RENDER_FIXTURE_PATH: _to_json(build_render_fixtures()),
+    }
+
+
+def _to_json(data: Dict[str, object]) -> str:
+    return json.dumps(data, indent=1, ensure_ascii=False) + "\n"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="Fail when the fixture file is out of date")
+    parser.add_argument("--check", action="store_true", help="Fail when a fixture file is out of date")
     args = parser.parse_args()
-    content = render_fixtures()
+    files = fixture_files()
     if args.check:
-        if not FIXTURE_PATH.exists() or FIXTURE_PATH.read_text(encoding="utf-8") != content:
-            print(f"{FIXTURE_PATH} is out of date: run python3 tools/export_fixtures.py", file=sys.stderr)
+        stale = [path for path, content in files.items() if not path.exists() or path.read_text(encoding="utf-8") != content]
+        for path in stale:
+            print(f"{path} is out of date: run python3 tools/export_fixtures.py", file=sys.stderr)
+        if stale:
             return 1
         print("fixtures up to date")
         return 0
-    FIXTURE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    FIXTURE_PATH.write_text(content, encoding="utf-8")
-    print(f"wrote {FIXTURE_PATH.relative_to(ROOT_DIR)}")
+    for path, content in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        print(f"wrote {path.relative_to(ROOT_DIR)}")
     return 0
 
 
